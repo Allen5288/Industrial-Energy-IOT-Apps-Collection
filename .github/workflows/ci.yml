@@ -1,0 +1,91 @@
+name: CI — Lint, Tests, AI Evals, Trivy & Terraform Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deploy script syntax
+        run: bash -n infra/terraform/deploy.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate GitHub Pages JS syntax
+        run: node --check docs/app.js
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest httpx ruff
+      - name: Lint with ruff
+        run: ruff check .
+      - name: Run pytest suite
+        run: python -m pytest -v
+      - name: Verify production import without pytest
+        run: |
+          python -c "
+          import importlib.abc, sys
+          class BlockPytest(importlib.abc.MetaPathFinder):
+              def find_spec(self, name, path, target=None):
+                  if name == 'pytest' or name.startswith('pytest.'):
+                      raise ImportError('no pytest in prod container')
+          sys.meta_path.insert(0, BlockPytest())
+          import gateway.main as gw
+          assert '01-csip-aus-doe-enforcer' in gw.ACTIVE_PROJECT_MODULES
+          assert '10-guarded-ai-ot-copilot' in gw.ACTIVE_PROJECT_MODULES
+          "
+      - name: Run strict AI Golden-Set & Red-Team eval suite
+        run: python -m gateway.ai.eval_suite --strict
+
+  container-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build container image
+        run: docker build -t industrial-energy-iot-gateway:${{ github.sha }} .
+      - name: Scan container image with Trivy (HIGH, CRITICAL, fixable)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: industrial-energy-iot-gateway:${{ github.sha }}
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'HIGH,CRITICAL'
+
+  iac-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.8'
+      - name: Terraform format and validate
+        run: |
+          terraform fmt -check -recursive infra/terraform
+          terraform -chdir=infra/terraform init -backend=false
+          terraform -chdir=infra/terraform validate
+      - name: Run Checkov Terraform security scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: infra/terraform
+          framework: terraform
+          soft_fail: false

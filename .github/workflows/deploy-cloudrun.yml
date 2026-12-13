@@ -1,0 +1,93 @@
+name: Deploy Gateway to GCP Cloud Run
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: cloudrun-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      should_deploy: ${{ steps.changes.outputs.should_deploy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect backend changes
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            BEFORE="${{ github.event.before }}"
+            SHA="${{ github.sha }}"
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            else
+              CHANGED="$(git diff --name-only "$BEFORE" "$SHA")"
+              if grep -qE '^(gateway/|projects/|Dockerfile|requirements\.txt|infra/terraform/deploy\.sh|\.github/workflows/deploy-cloudrun\.yml)' <<< "$CHANGED"; then
+                echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+              fi
+            fi
+          fi
+
+  deploy:
+    needs: detect-changes
+    if: github.ref == 'refs/heads/main' && needs.detect-changes.outputs.should_deploy == 'true' && vars.GCP_PROJECT_ID != '' && vars.GCP_WIF_PROVIDER != '' && vars.GCP_DEPLOY_SA != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Deploy Industrial Energy & OT Gateway to Cloud Run
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+          SKIP_BOOTSTRAP: "1"
+          BUILD_MODE: "docker"
+          GIT_SHA: ${{ github.sha }}
+          LLM_PROVIDER: "sample"
+          AI_ALLOW_LIVE_CALLS: "false"
+          CLOUDSDK_CORE_DISABLE_PROMPTS: "1"
+        run: bash ./infra/terraform/deploy.sh
+      - name: Post-deploy smoke verification
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+        run: |
+          URL="$(gcloud run services describe industrial-energy-iot-gateway --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format='value(status.url)')"
+          echo "Verifying $URL"
+          curl -sf "$URL/healthz"
+          curl -sf "$URL/readyz"
+          curl -sf "$URL/api/v1/catalog" >/dev/null
+          AI_RESP="$(curl -sf -X POST -H "Content-Type: application/json" -d '{"question":"Why did Site 4 curtail export at 14:30?"}' "$URL/api/v1/ai/ask")"
+          python3 -c '
+          import json, sys
+          d = json.loads(sys.argv[1])
+          assert d["live_api_called"] is False, d
+          assert d["actual_cost_usd"] == 0.0, d
+          assert d["guardrail"]["status"] == "ALLOWED", d
+          ' "$AI_RESP"
+          evil_hdrs="$(curl -sS -D - -o /dev/null -X OPTIONS -H "Origin: https://evil.example" -H "Access-Control-Request-Method: GET" "$URL/healthz")"
+          if grep -qi "^access-control-allow-origin:" <<< "$evil_hdrs"; then
+            echo "Leaked ACAO on untrusted origin" >&2
+            exit 1
+          fi
+          good_hdrs="$(curl -sS -D - -o /dev/null -X OPTIONS -H "Origin: https://allen5288.github.io" -H "Access-Control-Request-Method: GET" "$URL/healthz")"
+          grep -qi "^access-control-allow-origin: https://allen5288.github.io" <<< "$good_hdrs"
+          grep -qi "^x-frame-options: DENY" <<< "$good_hdrs"
