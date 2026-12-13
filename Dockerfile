@@ -3,7 +3,9 @@ WORKDIR /build
 COPY requirements.txt ./requirements.txt
 RUN python -m venv /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir --upgrade pip && \
-    /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
+    /opt/venv/bin/pip install --no-cache-dir -r requirements.txt && \
+    /opt/venv/bin/pip uninstall -y pip setuptools wheel || true && \
+    rm -rf /opt/venv/lib/python3.12/site-packages/pip* /opt/venv/bin/pip*
 
 FROM python:3.12-slim
 ENV PATH="/opt/venv/bin:$PATH" \
@@ -17,7 +19,10 @@ WORKDIR /app
 RUN apt-get update && \
     apt-get upgrade -y && \
     rm -rf /var/lib/apt/lists/* && \
-    /usr/local/bin/python -m pip install --no-cache-dir --upgrade "pip>=25.3" "setuptools>=78.1.1"
+    rm -rf /usr/local/lib/python3.12/site-packages/pip* \
+           /usr/local/lib/python3.12/site-packages/setuptools* \
+           /usr/local/lib/python3.12/ensurepip \
+           /usr/local/bin/pip*
 
 COPY --from=builder /opt/venv /opt/venv
 COPY gateway/ ./gateway/
