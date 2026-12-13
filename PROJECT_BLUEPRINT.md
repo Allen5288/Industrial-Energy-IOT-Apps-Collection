@@ -43,8 +43,8 @@ Aligned directly with your existing GCP production stack, stripped down to **Alw
 ```text
 Energy-OT-Apps-Collection/
 ├── README.md                          # Public portfolio overview + live links + project matrix
-├── PROJECT_BLUEPRINT.md               # This master specification (source of truth for Antigravity & Muse)
-├── PROGRESS.md                        # Daily commit log updated by Muse after every PR
+├── PROJECT_BLUEPRINT.md # This master specification (source of truth &)
+├── PROGRESS.md # Daily commit log updated after every PR
 ├── pyproject.toml                     # Python 3.12, ruff, pytest, FastAPI dependencies
 ├── Dockerfile                         # Multi-stage slim Python 3.12 container for Cloud Run
 ├── .github/
@@ -81,11 +81,11 @@ Energy-OT-Apps-Collection/
 
 ---
 
-## 4. PR #1 Specification — Antigravity Initial Setup
+## 4. PR #1 Specification — Initial Setup
 
-**Goal for Antigravity:** Create PR #1 (`feat: initial repo scaffold, unified Cloud Run gateway, Terraform & GitHub Pages hub`) so the repository builds, passes CI, deploys to GCP Cloud Run (scale-to-zero) and GitHub Pages, and serves a working live health check + Project 01 stub.
+**Goal:** Create PR #1 (`feat: initial repo scaffold, unified Cloud Run gateway, Terraform & GitHub Pages hub`) so the repository builds, passes CI, deploys to GCP Cloud Run (scale-to-zero) and GitHub Pages, and serves a working live health check + Project 01 stub.
 
-### Antigravity Checklist for PR #1
+### Checklist for PR #1
 1. **Repository & Python Tooling:**
    - Create `pyproject.toml` with `fastapi`, `uvicorn[standard]`, `pydantic`, `pytest`, `httpx`, `ruff`, `numpy`, `scipy`, `cryptography`.
    - Create `.gitignore` (Python, Terraform `.tfstate`, `.env`, `__pycache__`).
@@ -116,16 +116,16 @@ Energy-OT-Apps-Collection/
 
 ---
 
-## 5. Muse Workflow — Environment Wiring & Daily Commit Protocol
+## 5. Workflow — Environment Wiring & Daily Commit Protocol
 
-Once Antigravity's PR #1 is merged:
+Once the PR #1 is merged:
 
-### Phase A: Muse Environment Setup (Day 0)
+### Phase A: Environment Setup (Day 0)
 1. Configure GitHub repository secrets (`GCP_PROJECT_ID`, `GCP_REGION`, `GCP_SA_KEY` or WIF provider) and enable GitHub Pages (`Source: GitHub Actions`).
 2. Run `terraform apply` (or trigger `deploy-cloudrun.yml`) to verify live Cloud Run URL.
 3. Update `GATEWAY_BASE_URL` in `docs/app.js` with the live Cloud Run URL and verify the green `Live (GCP Cloud Run)` badge on GitHub Pages.
 
-### Phase B: Muse Daily Commit Cadence (1 Commit / PR per Day)
+### Phase B: Daily Commit Cadence (1 Commit / PR per Day)
 Each of the 10 projects is built over **5 focused daily commits** (50 days total for all 10 projects, plus optional polish/hardening days):
 
 - **Day 1 (Scaffold & Domain Physics/Rules):** Create `projects/XX-<name>/README.md`, `models.py` (Pydantic), and `engine.py` (pure deterministic physics, protocol, or security logic) + unit tests.
@@ -134,7 +134,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
 - **Day 4 (Frontend Showcase Tab + Sandbox Fallback):** Add an interactive tab/panel in `docs/` for Project XX with both Live API calls and client-side Sandbox simulation.
 - **Day 5 (Benchmarks, Cost Notes & Case Closed):** Add cost/latency notes and architecture diagram to `projects/XX-<name>/README.md`, mark Project XX as `live` in `PROGRESS.md` and root `README.md`.
 
-**Muse Quality Rules (Non-Negotiable):**
+**Quality Rules (Non-Negotiable):**
 - Every commit must pass `ruff check .` and `pytest -q`.
 - Never introduce paid 24/7 cloud resources (no Cloud SQL, no Redis Memorystore, no GKE).
 - Keep deterministic safety/physics logic strictly separated from any probabilistic AI logic.
@@ -158,7 +158,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
   - `POST /api/v1/p01/doe/publish` — Publish a DNSP DOE or Emergency Backstop event.
   - `POST /api/v1/p01/site/evaluate` — Submit site solar/load/battery telemetry + LFDI; returns clamped safe inverter setpoint and compliance status.
   - `GET /api/v1/p01/site/failsafe-sim` — Simulates comms loss and verifies automatic fallback to default export limit.
-- **Muse 5-Day Plan:** Day 1: LFDI & DOE clamping engine (`engine.py`) | Day 2: FastAPI router + Pydantic schemas | Day 3: Emergency Backstop & comms-loss failsafe tests | Day 4: Interactive NSW DOE slider & clamp visualizer in `docs/` | Day 5: Docs, compliance table & case close.
+- **5-Day Plan:** Day 1: LFDI & DOE clamping engine (`engine.py`) | Day 2: FastAPI router + Pydantic schemas | Day 3: Emergency Backstop & comms-loss failsafe tests | Day 4: Interactive NSW DOE slider & clamp visualizer in `docs/` | Day 5: Docs, compliance table & case close.
 
 ---
 
@@ -177,7 +177,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
 - **Key Endpoints:**
   - `GET /api/v1/p02/scenarios` — List bundled `NSW1` price + solar scenarios.
   - `POST /api/v1/p02/optimize` — Run deterministic HiGHS optimizer and return dispatch schedule, SoC curve, and AUD profit breakdown.
-- **Muse 5-Day Plan:** Day 1: Linear program formulation + `NSW1` sample datasets | Day 2: `/optimize` & `/scenarios` endpoints | Day 3: Edge-case tests (negative prices, infeasible DOE, zero-degradation vs high-degradation) | Day 4: Interactive price vs. SoC/dispatch chart in `docs/` | Day 5: Docs & benchmark notes.
+- **5-Day Plan:** Day 1: Linear program formulation + `NSW1` sample datasets | Day 2: `/optimize` & `/scenarios` endpoints | Day 3: Edge-case tests (negative prices, infeasible DOE, zero-degradation vs high-degradation) | Day 4: Interactive price vs. SoC/dispatch chart in `docs/` | Day 5: Docs & benchmark notes.
 
 ---
 
@@ -196,7 +196,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
   - `GET /api/v1/p03/registers` — Read decoded SunSpec holding registers + raw hex values.
   - `POST /api/v1/p03/registers/write` — Attempt a register write through the Edge Safety Interlock.
   - `POST /api/v1/p03/uplink/toggle` — Simulate uplink outage, buffer telemetry, then flush on reconnect.
-- **Muse 5-Day Plan:** Day 1: SunSpec register map & binary/SF codec | Day 2: Edge Safety Interlock + FastAPI router | Day 3: Offline store-and-forward buffer + invalid-write rejection tests | Day 4: Live register table & write-tester UI in `docs/` | Day 5: Docs & case close.
+- **5-Day Plan:** Day 1: SunSpec register map & binary/SF codec | Day 2: Edge Safety Interlock + FastAPI router | Day 3: Offline store-and-forward buffer + invalid-write rejection tests | Day 4: Live register table & write-tester UI in `docs/` | Day 5: Docs & case close.
 
 ---
 
@@ -213,7 +213,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
   - `GET /api/v1/p04/topology` — Return Purdue zones, conduits, and active firewall rules.
   - `POST /api/v1/p04/evaluate-packet` — Test whether a simulated traffic flow is `ALLOW` or `DENY` with exact IEC 62443 rule citation.
   - `POST /api/v1/p04/attack-sim` — Run a 4-step lateral movement scenario and show where the IDMZ blocks it.
-- **Muse 5-Day Plan:** Day 1: Zone/Conduit policy engine & rule matcher | Day 2: FastAPI endpoints | Day 3: Lateral-movement & bypass-detection tests | Day 4: Interactive Purdue diagram packet tester in `docs/` | Day 5: Docs & IEC 62443 mapping.
+- **5-Day Plan:** Day 1: Zone/Conduit policy engine & rule matcher | Day 2: FastAPI endpoints | Day 3: Lateral-movement & bypass-detection tests | Day 4: Interactive Purdue diagram packet tester in `docs/` | Day 5: Docs & IEC 62443 mapping.
 
 ---
 
@@ -231,7 +231,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
 - **Key Endpoints:**
   - `POST /api/v1/p05/analyze` — Submit a telemetry window and receive physics residual metrics + anomaly alerts.
   - `GET /api/v1/p05/inject/{attack_type}` — Run prebuilt attack traces (`soc_spoof`, `night_pv`, `setpoint_oscillation`).
-- **Muse 5-Day Plan:** Day 1: Physics residual & Z-score detector (`engine.py`) | Day 2: FastAPI router + prebuilt attack traces | Day 3: Precision/recall unit tests across normal vs. attack traces | Day 4: Interactive anomaly trace inspector in `docs/` | Day 5: Docs & MITRE ICS mapping.
+- **5-Day Plan:** Day 1: Physics residual & Z-score detector (`engine.py`) | Day 2: FastAPI router + prebuilt attack traces | Day 3: Precision/recall unit tests across normal vs. attack traces | Day 4: Interactive anomaly trace inspector in `docs/` | Day 5: Docs & MITRE ICS mapping.
 
 ---
 
@@ -247,7 +247,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
 - **Key Endpoints:**
   - `POST /api/v1/p06/simulate` — Given IT load (MW), ambient temp ($^\circ\text{C}$), and fault mode, return PUE, bus loads, and thermal alerts.
   - `POST /api/v1/p06/failover-test` — Simulate UPS-A trip and verify N+1 load transfer without exceeding 90% capacity.
-- **Muse 5-Day Plan:** Day 1: EPMS power & thermal PUE physics model | Day 2: FastAPI endpoints | Day 3: N+1 failover & $44^\circ\text{C}$ Sydney heatwave stress tests | Day 4: Interactive data hall PUE & failover dashboard in `docs/` | Day 5: Docs & case close.
+- **5-Day Plan:** Day 1: EPMS power & thermal PUE physics model | Day 2: FastAPI endpoints | Day 3: N+1 failover & $44^\circ\text{C}$ Sydney heatwave stress tests | Day 4: Interactive data hall PUE & failover dashboard in `docs/` | Day 5: Docs & case close.
 
 ---
 
@@ -263,7 +263,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
 - **Key Endpoints:**
   - `GET /api/v1/p07/fleet` — View summary of the 50-site simulated NSW VPP fleet.
   - `POST /api/v1/p07/fcas/event` — Inject a frequency dip/spike (Hz) and return aggregate MW response + per-site allocation.
-- **Muse 5-Day Plan:** Day 1: 50-site fleet generator + droop FCAS allocator | Day 2: FastAPI endpoints | Day 3: Partial-fleet-offline & SoC-exhaustion resilience tests | Day 4: Frequency slider & fleet dispatch visualizer in `docs/` | Day 5: Docs & case close.
+- **5-Day Plan:** Day 1: 50-site fleet generator + droop FCAS allocator | Day 2: FastAPI endpoints | Day 3: Partial-fleet-offline & SoC-exhaustion resilience tests | Day 4: Frequency slider & fleet dispatch visualizer in `docs/` | Day 5: Docs & case close.
 
 ---
 
@@ -281,7 +281,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
   - `POST /api/v1/p08/devices/provision` — Issue a new device cert + LFDI.
   - `POST /api/v1/p08/devices/verify` — Verify a device cert against CA signature, expiry, and CRL.
   - `POST /api/v1/p08/devices/revoke` — Revoke a compromised device cert immediately.
-- **Muse 5-Day Plan:** Day 1: `cryptography` Mini-CA, LFDI generator, and CRL engine | Day 2: FastAPI provisioning/verify/revoke endpoints | Day 3: Tampered cert, expired cert, and revoked cert tests | Day 4: Interactive PKI & LFDI inspector in `docs/` | Day 5: Docs & security notes.
+- **5-Day Plan:** Day 1: `cryptography` Mini-CA, LFDI generator, and CRL engine | Day 2: FastAPI provisioning/verify/revoke endpoints | Day 3: Tampered cert, expired cert, and revoked cert tests | Day 4: Interactive PKI & LFDI inspector in `docs/` | Day 5: Docs & security notes.
 
 ---
 
@@ -298,7 +298,7 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
   - `POST /api/v1/p09/ledger/append` — Append a signed OT/dispatch event to the hash chain.
   - `GET /api/v1/p09/ledger/verify` — Verify full cryptographic chain integrity.
   - `POST /api/v1/p09/soci/classify` — Classify an OT cyber incident under SOCI Act reporting rules.
-- **Muse 5-Day Plan:** Day 1: Hash-chained ledger + SOCI Act rule classifier | Day 2: FastAPI endpoints | Day 3: Ledger-tamper detection & classification boundary tests | Day 4: Audit chain & SOCI triage UI in `docs/` | Day 5: Docs & regulatory mapping.
+- **5-Day Plan:** Day 1: Hash-chained ledger + SOCI Act rule classifier | Day 2: FastAPI endpoints | Day 3: Ledger-tamper detection & classification boundary tests | Day 4: Audit chain & SOCI triage UI in `docs/` | Day 5: Docs & regulatory mapping.
 
 ---
 
@@ -316,14 +316,14 @@ Each of the 10 projects is built over **5 focused daily commits** (50 days total
 - **Key Endpoints:**
   - `POST /api/v1/p10/copilot/ask` — Ask an operational question; returns grounded answer, cited telemetry/ledger IDs, and guardrail status.
   - `GET /api/v1/p10/eval/summary` — Return latest golden-set & red-team pass rates.
-- **Muse 5-Day Plan:** Day 1: Read-only tool registry + prompt-injection guardrail | Day 2: `/copilot/ask` endpoint (local fallback + optional LLM adapter) | Day 3: Golden-set & adversarial prompt-injection eval harness (`pytest` gated) | Day 4: Interactive AI Ops Copilot chat + guardrail trace UI in `docs/` | Day 5: Final repo polish, full architecture walkthrough & case close.
+- **5-Day Plan:** Day 1: Read-only tool registry + prompt-injection guardrail | Day 2: `/copilot/ask` endpoint (local fallback + optional LLM adapter) | Day 3: Golden-set & adversarial prompt-injection eval harness (`pytest` gated) | Day 4: Interactive AI Ops Copilot chat + guardrail trace UI in `docs/` | Day 5: Final repo polish, full architecture walkthrough & case close.
 
 ---
 
 ## 7. Quick Handoff Prompts
 
-### Prompt for Antigravity (PR #1)
+### Prompt (PR #1)
 > Read `PROJECT_BLUEPRINT.md` completely. Execute **Section 4 (PR #1 Specification)** to scaffold `Energy-OT-Apps-Collection` with the unified Python 3.12 FastAPI Cloud Run gateway, security middleware, multi-stage Dockerfile, scale-to-zero Terraform (`min=0, max=1`), GitHub Actions CI/CD, and the GitHub Pages interactive hub in `/docs`. Ensure `ruff check .` and `pytest -q` pass cleanly.
 
-### Prompt for Muse (Daily Commits)
+### Prompt (Daily Commits)
 > Read `PROJECT_BLUEPRINT.md` and `PROGRESS.md`. Identify the next uncompleted day in the 5-day build plan for the current active project (Projects 01–10). Implement **only that day's scope** cleanly with unit tests, update `PROGRESS.md`, verify `ruff check .` and `pytest -q` pass, and open a single focused PR.

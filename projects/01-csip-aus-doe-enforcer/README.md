@@ -14,7 +14,7 @@ Simulates an NSW DNSP Utility Server issuing Dynamic Operating Envelopes (`OpMod
 - `POST /api/v1/p01/site/evaluate` — Validate LFDI and compute deterministic clamped inverter export setpoint.
 - `GET /api/v1/p01/site/failsafe-sim?heartbeat_age_sec=420` — Test comms-loss failsafe fallback.
 
-## Muse 5-Day Completion Plan
+## 5-Day Completion Plan
 - [x] **Day 1 (Baseline):** LFDI validation + deterministic DOE clamping engine (`engine.py`)
 - [ ] **Day 2:** Add `POST /api/v1/p01/doe/publish` dynamic DNSP envelope store & `MirrorUsagePoint` validation
 - [ ] **Day 3:** Adversarial fault-injection tests (expired heartbeat transitions, malformed LFDIs, negative net load)
