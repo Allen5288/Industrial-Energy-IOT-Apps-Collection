@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import deque
 from datetime import UTC, datetime
 from typing import Any
 
-from .models import DoeEnvelope, FailsafeSimResponse, SiteEvaluateRequest, SiteEvaluateResponse
+from .models import (
+    DoeEnvelope,
+    DoePublishRequest,
+    DoePublishResponse,
+    FailsafeSimResponse,
+    SiteEvaluateRequest,
+    SiteEvaluateResponse,
+)
 
 SAMPLE_VALID_LFDI = "A4F19C308E22B710D445018E99C77B1204A8E61F"
 _LFDI_HEX_RE = re.compile(r"^[0-9A-Fa-f]{40}$")
@@ -124,3 +132,108 @@ def get_recent_evaluations() -> list[dict[str, Any]]:
 def clear_recent_evaluations() -> None:
     """Clear in-memory evaluation buffer (test helper)."""
     _RECENT_EVALUATIONS.clear()
+
+
+_MRID_HEX_RE = re.compile(r"^[0-9A-Fa-f]{32}$")
+
+# Dynamic DNSP envelope store, keyed by (feeder_id, site_id). One
+# active envelope per site: publishing replaces the previous one,
+# which is how a DNSP tightens or relaxes a limit intraday. The
+# store is in-memory on purpose — the gateway is scale-to-zero and
+# a restart falls back to DEFAULT_DOE rather than to no limit.
+_PUBLISHED_ENVELOPES: dict[tuple[str, str], DoeEnvelope] = {}
+
+
+def _parse_iso8601(value: str, field: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{field} must be ISO 8601, got {value!r}.") from exc
+    if parsed.tzinfo is None:
+        raise ValueError(f"{field} must carry a timezone offset, got {value!r}.")
+    return parsed.astimezone(UTC)
+
+
+def publish_doe(request: DoePublishRequest) -> DoePublishResponse:
+    """Validate and store a DNSP-published dynamic envelope.
+
+    Rejects (ValueError -> HTTP 422): a malformed LFDI or mRID in
+    the MirrorUsagePoint block, an unparseable or timezone-naive
+    validity window, and a window that ends before it starts.
+    """
+    mup = request.mirror_usage_point
+    if not validate_lfdi(mup.lfdi):
+        raise ValueError(
+            "Invalid MirrorUsagePoint LFDI: expected exact 40-character "
+            "hexadecimal identifier."
+        )
+    if not _MRID_HEX_RE.match(mup.mrid.strip()):
+        raise ValueError(
+            "Invalid MirrorUsagePoint mRID: expected exact 32-character "
+            "hexadecimal identifier."
+        )
+    valid_from = _parse_iso8601(request.valid_from, "valid_from")
+    valid_until = _parse_iso8601(request.valid_until, "valid_until")
+    if valid_until <= valid_from:
+        raise ValueError("valid_until must be after valid_from.")
+
+    envelope = DoeEnvelope(
+        feeder_id=request.feeder_id,
+        site_id=request.site_id,
+        op_mod_exp_lim_w=request.op_mod_exp_lim_w,
+        op_mod_imp_lim_w=request.op_mod_imp_lim_w,
+        op_mod_gen_lim_w=request.op_mod_gen_lim_w,
+        emergency_backstop=request.emergency_backstop,
+        failsafe_exp_lim_w=request.failsafe_exp_lim_w,
+        heartbeat_timeout_sec=request.heartbeat_timeout_sec,
+        issued_at=request.valid_from,
+    )
+    key = (request.feeder_id, request.site_id)
+    superseded = key in _PUBLISHED_ENVELOPES
+    _PUBLISHED_ENVELOPES[key] = envelope
+
+    # Deterministic id: the same publish payload always names the
+    # same envelope, so a DNSP retry is recognisable as a retry.
+    digest_src = "|".join(
+        [
+            request.feeder_id,
+            request.site_id,
+            str(request.op_mod_exp_lim_w),
+            str(request.op_mod_imp_lim_w),
+            str(request.op_mod_gen_lim_w),
+            str(request.emergency_backstop),
+            request.valid_from,
+            request.valid_until,
+            mup.lfdi.upper(),
+            mup.mrid.upper(),
+        ]
+    )
+    envelope_id = hashlib.sha256(digest_src.encode()).hexdigest()[:16]
+    return DoePublishResponse(
+        envelope_id=envelope_id,
+        feeder_id=request.feeder_id,
+        site_id=request.site_id,
+        op_mod_exp_lim_w=request.op_mod_exp_lim_w,
+        op_mod_imp_lim_w=request.op_mod_imp_lim_w,
+        op_mod_gen_lim_w=request.op_mod_gen_lim_w,
+        emergency_backstop=request.emergency_backstop,
+        valid_from=request.valid_from,
+        valid_until=request.valid_until,
+        mirror_usage_point=mup,
+        superseded_previous=superseded,
+        stored_envelope_count=len(_PUBLISHED_ENVELOPES),
+        standard="CSIP-AUS v1.2 (IEEE 2030.5 / TS5573:2025)",
+        published_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    )
+
+
+def get_active_doe(
+    feeder_id: str = DEFAULT_DOE.feeder_id, site_id: str = DEFAULT_DOE.site_id
+) -> DoeEnvelope:
+    """Return the published envelope for a site, else the default."""
+    return _PUBLISHED_ENVELOPES.get((feeder_id, site_id), DEFAULT_DOE)
+
+
+def clear_published_envelopes() -> None:
+    """Drop all published envelopes (test helper / restart analogue)."""
+    _PUBLISHED_ENVELOPES.clear()
