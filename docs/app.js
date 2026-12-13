@@ -1,7 +1,7 @@
 /* Industrial-Energy-IOT-Apps-Collection Showcase Client & Browser Sandbox Engine */
 
-// Muse Day 0: replace "" with your deployed Cloud Run HTTPS URL (e.g. "https://industrial-energy-iot-gateway-xxxx-uc.a.run.app")
-const GATEWAY_BASE_URL = "";
+// Deployed gateway URL.
+const GATEWAY_BASE_URL = "https://industrial-energy-iot-gateway-qcrseclrvq-uc.a.run.app";
 
 const SAMPLE_RECORDS = [
   {
@@ -616,7 +616,7 @@ function renderProjects(catalog) {
     const card = makeEl("article", "card");
     const top = makeEl("div", "card-top");
     top.appendChild(makeEl("span", "pill-tag mono", `Project ${proj.number}`));
-    const st = makeEl("span", `pill-tag ${proj.status === "live" ? "ok" : ""}`, proj.status === "live" ? "Live in PR #1" : "Planned (Muse)");
+    const st = makeEl("span", `pill-tag ${proj.status === "live" ? "ok" : ""}`, proj.status === "live" ? "Live in PR #1" : "Planned");
     top.appendChild(st);
 
     const h3 = makeEl("h3", "", proj.title);
@@ -755,7 +755,7 @@ async function runProbe(path) {
   }
 
   let data;
-  if (path === "/healthz") {
+  if (path === "/health") {
     data = { status: "ok", service: "industrial-energy-iot-gateway", version: "0.1.0", region: "browser-sandbox" };
   } else if (path === "/readyz") {
     data = { status: "ready", service: "industrial-energy-iot-gateway", active_modules: ["01-csip-aus-doe-enforcer", "10-guarded-ai-ot-copilot"], ai_provider: "sample", live_ai_enabled: false };
@@ -813,7 +813,7 @@ async function connectGateway(rawUrl) {
   }
 
   try {
-    const res = await fetch(`${cleaned}/healthz`);
+    const res = await fetch(`${cleaned}/health`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     await res.json();
     liveApiBase = cleaned;
@@ -925,6 +925,6 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   connectGateway(sanitized).then(() => {
     handleAskCopilot(document.getElementById("aiQuestionInput").value);
-    runProbe("/healthz");
+    runProbe("/health");
   });
 });

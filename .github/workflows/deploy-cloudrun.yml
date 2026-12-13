@@ -72,7 +72,7 @@ jobs:
         run: |
           URL="$(gcloud run services describe industrial-energy-iot-gateway --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format='value(status.url)')"
           echo "Verifying $URL"
-          curl -sf "$URL/healthz"
+          curl -sf "$URL/health"
           curl -sf "$URL/readyz"
           curl -sf "$URL/api/v1/catalog" >/dev/null
           AI_RESP="$(curl -sf -X POST -H "Content-Type: application/json" -d '{"question":"Why did Site 4 curtail export at 14:30?"}' "$URL/api/v1/ai/ask")"
@@ -83,11 +83,11 @@ jobs:
           assert d["actual_cost_usd"] == 0.0, d
           assert d["guardrail"]["status"] == "ALLOWED", d
           ' "$AI_RESP"
-          evil_hdrs="$(curl -sS -D - -o /dev/null -X OPTIONS -H "Origin: https://evil.example" -H "Access-Control-Request-Method: GET" "$URL/healthz")"
+          evil_hdrs="$(curl -sS -D - -o /dev/null -X OPTIONS -H "Origin: https://evil.example" -H "Access-Control-Request-Method: GET" "$URL/health")"
           if grep -qi "^access-control-allow-origin:" <<< "$evil_hdrs"; then
             echo "Leaked ACAO on untrusted origin" >&2
             exit 1
           fi
-          good_hdrs="$(curl -sS -D - -o /dev/null -X OPTIONS -H "Origin: https://allen5288.github.io" -H "Access-Control-Request-Method: GET" "$URL/healthz")"
+          good_hdrs="$(curl -sS -D - -o /dev/null -X OPTIONS -H "Origin: https://allen5288.github.io" -H "Access-Control-Request-Method: GET" "$URL/health")"
           grep -qi "^access-control-allow-origin: https://allen5288.github.io" <<< "$good_hdrs"
           grep -qi "^x-frame-options: DENY" <<< "$good_hdrs"
