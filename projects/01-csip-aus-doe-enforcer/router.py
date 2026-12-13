@@ -5,13 +5,20 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 
 from .engine import (
-    DEFAULT_DOE,
     SAMPLE_VALID_LFDI,
     evaluate_site,
+    get_active_doe,
     get_recent_evaluations,
+    publish_doe,
     simulate_failsafe,
 )
-from .models import FailsafeSimResponse, SiteEvaluateRequest, SiteEvaluateResponse
+from .models import (
+    DoePublishRequest,
+    DoePublishResponse,
+    FailsafeSimResponse,
+    SiteEvaluateRequest,
+    SiteEvaluateResponse,
+)
 
 router = APIRouter(prefix="/api/v1/p01", tags=["p01-csip-aus-doe"])
 
@@ -23,7 +30,7 @@ def get_p01_status() -> dict:
         "project": "01-csip-aus-doe-enforcer",
         "status": "live-stub",
         "standard": "CSIP-AUS v1.2 (IEEE 2030.5 / TS5573:2025)",
-        "active_doe": DEFAULT_DOE.model_dump(),
+        "active_doe": get_active_doe().model_dump(),
         "sample_valid_lfdi": SAMPLE_VALID_LFDI,
         "recent_evaluation_count": len(get_recent_evaluations()),
     }
@@ -33,7 +40,7 @@ def get_p01_status() -> dict:
 def post_site_evaluate(payload: SiteEvaluateRequest) -> SiteEvaluateResponse:
     """Validate device LFDI and clamp DER export power deterministically."""
     try:
-        return evaluate_site(payload, DEFAULT_DOE)
+        return evaluate_site(payload, get_active_doe(site_id=payload.site_id))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -43,4 +50,30 @@ def get_failsafe_sim(
     heartbeat_age_sec: int = Query(default=420, ge=0, le=86400),
 ) -> FailsafeSimResponse:
     """Simulate DNSP utility comms loss and verify local failsafe fallback."""
-    return simulate_failsafe(heartbeat_age_sec=heartbeat_age_sec, doe=DEFAULT_DOE)
+    return simulate_failsafe(heartbeat_age_sec=heartbeat_age_sec, doe=get_active_doe())
+
+
+@router.post("/doe/publish", response_model=DoePublishResponse, status_code=201)
+def post_doe_publish(payload: DoePublishRequest) -> DoePublishResponse:
+    """Publish a dynamic DNSP envelope; it becomes the active limit.
+
+    The published envelope immediately governs /site/evaluate and
+    /site/failsafe-sim for that feeder/site, replacing any envelope
+    published earlier. An emergency-backstop envelope therefore
+    curtails export to 0 W from the next evaluation, with no
+    restart and no code change — that is the point of a dynamic
+    operating envelope.
+    """
+    try:
+        return publish_doe(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/doe/active")
+def get_doe_active(
+    feeder_id: str = Query(default="SYD-NW-04", min_length=1, max_length=64),
+    site_id: str = Query(default="NSW-SITE-04", min_length=1, max_length=64),
+) -> dict:
+    """Return the envelope currently governing a feeder/site."""
+    return {"active_doe": get_active_doe(feeder_id, site_id).model_dump()}
