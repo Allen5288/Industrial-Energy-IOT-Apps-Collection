@@ -24,11 +24,11 @@ This file is maintained for daily commits alongside [`PROJECT_BLUEPRINT.md`](./P
 
 ## Phase B: Daily Commit Cadence (5 Days per Project)
 
-**Active Next Step:** **Project 01 — Day 2/3/4/5 completion** (Day 1 & baseline router stub shipped in PR #1; proceed to `/doe/publish` dynamic DNSP envelopes + Day 3 fault-injection suite or advance cleanly per day).
+**Active Next Step:** **Project 01 — Day 3** (Day 2 `/doe/publish` dynamic DNSP envelopes shipped 2026-12-14; next the Day 3 adversarial fault-injection suite).
 
 | Project | Folder | Day 1 (Physics/Rules) | Day 2 (API Router) | Day 3 (Security/Faults) | Day 4 (UI + Sandbox) | Day 5 (Docs/Close) | Status |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **01** | `01-csip-aus-doe-enforcer` | `[x]` (Stub) | `[ ]` (Add `/doe/publish`) | `[ ]` | `[ ]` | `[ ]` | In Progress |
+| **01** | `01-csip-aus-doe-enforcer` | `[x]` (Stub) | `[x]` (`/doe/publish`) | `[ ]` | `[ ]` | `[ ]` | In Progress |
 | **02** | `02-aemo-nsw1-battery-optimizer` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
 | **03** | `03-sunspec-modbus-edge-gateway` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
 | **04** | `04-iec62443-purdue-firewall-lab` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
