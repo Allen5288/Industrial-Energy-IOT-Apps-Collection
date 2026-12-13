@@ -16,7 +16,8 @@ WORKDIR /app
 
 RUN apt-get update && \
     apt-get upgrade -y && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \
+    /usr/local/bin/python -m pip install --no-cache-dir --upgrade "pip>=25.3" "setuptools>=78.1.1"
 
 COPY --from=builder /opt/venv /opt/venv
 COPY gateway/ ./gateway/
