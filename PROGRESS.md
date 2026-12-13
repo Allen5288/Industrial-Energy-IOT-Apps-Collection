@@ -1,8 +1,8 @@
 # Build Progress Tracker (`Industrial-Energy-IOT-Apps-Collection`)
 
-This file is maintained for **Muse** daily commits alongside [`PROJECT_BLUEPRINT.md`](./PROJECT_BLUEPRINT.md).
+This file is maintained for daily commits alongside [`PROJECT_BLUEPRINT.md`](./PROJECT_BLUEPRINT.md).
 
-## Initial Setup (PR #1 — Antigravity)
+## Initial Setup (PR #1)
 - [x] `LICENSE` & `PROJECT_BLUEPRINT.md` (verbatim blueprint reference)
 - [x] `pyproject.toml`, `requirements.txt`, `.gitignore`, `.env.example`
 - [x] Unified FastAPI gateway (`gateway/main.py`, `gateway/config.py`, `gateway/middleware.py`, `gateway/catalog.py`, `gateway/loader.py`)
@@ -14,15 +14,15 @@ This file is maintained for **Muse** daily commits alongside [`PROJECT_BLUEPRINT
 
 ---
 
-## Phase A: Muse Day 0 Environment Wiring
-- [ ] Configure GitHub repository variables (`GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`, `GCP_REGION`)
-- [ ] Enable GitHub Pages (`Settings -> Pages -> Source: GitHub Actions`)
-- [ ] Deploy `industrial-energy-iot-gateway` via `Deploy Gateway to GCP Cloud Run` or `infra/terraform/`
-- [ ] Set `GATEWAY_BASE_URL` in `docs/app.js` to the deployed Cloud Run URL and confirm `Live (GCP Cloud Run)` badge
+## Phase A: Day 0 Environment Wiring
+- [x] Configure GitHub repository variables (`GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`, `GCP_REGION`)
+- [x] Enable GitHub Pages (`Settings -> Pages -> Source: GitHub Actions`)
+- [x] Deploy `industrial-energy-iot-gateway` via `Deploy Gateway to GCP Cloud Run` or `infra/terraform/`
+- [x] Set `GATEWAY_BASE_URL` in `docs/app.js` to the deployed Cloud Run URL and confirm `Live (GCP Cloud Run)` badge
 
 ---
 
-## Phase B: Muse Daily Commit Cadence (5 Days per Project)
+## Phase B: Daily Commit Cadence (5 Days per Project)
 
 **Active Next Step:** **Project 01 — Day 2/3/4/5 completion** (Day 1 & baseline router stub shipped in PR #1; proceed to `/doe/publish` dynamic DNSP envelopes + Day 3 fault-injection suite or advance cleanly per day).
 
