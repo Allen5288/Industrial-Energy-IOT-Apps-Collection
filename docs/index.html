@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Interactive Industrial, NSW Energy Grid, OT Cybersecurity, Data Center EPMS, and Cost-Controlled AI Operations Copilot showcase by Allen Xie.">
+  <link rel="icon" href="data:,">
+  <title>Industrial, Energy &amp; OT Apps Collection — Showcase | Allen Xie</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Public+Sans:wght@400;500;600;700;800&family=Source+Serif+4:ital,opsz,wght@0,8..60,500;0,8..60,600;1,8..60,500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <div class="top-left">
+      <a class="back-portfolio" href="https://allen5288.github.io/#work">← Portfolio</a>
+      <div class="brand">
+        <div class="mark">OT</div>
+        <div>Industrial, Energy &amp; OT Apps</div>
+      </div>
+    </div>
+    <nav class="nav" aria-label="Page sections">
+      <a href="#workbench">Workbench</a>
+      <a href="#projects">10 Projects</a>
+      <a href="#architecture">Architecture</a>
+    </nav>
+    <a class="btn dark sm" href="https://github.com/Allen5288/Industrial-Energy-IOT-Apps-Collection" target="_blank" rel="noopener">GitHub Repo ↗</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="status-strip">
+      <div class="status-left">
+        <span class="mode-pill" id="modeBadge">Checking...</span>
+        <span id="modeHint">Probing Cloud Run gateway or initializing zero-cost Browser Sandbox...</span>
+      </div>
+      <div class="api-bar">
+        <label for="gatewayUrlInput" class="mono" style="font-size:12px;color:var(--muted)">Gateway URL</label>
+        <input id="gatewayUrlInput" type="url" placeholder="https://industrial-energy-iot-gateway-....run.app">
+        <button class="btn sm primary" type="button" id="connectBtn">Connect</button>
+      </div>
+    </div>
+
+    <div class="hero-grid">
+      <div>
+        <div class="domain-line">NSW UTILITIES · AEMO NEM · IEC 62443 · DATA CENTER EPMS · GUARDED AI</div>
+        <h1>Deterministic <em>OT &amp; Energy</em> engineering, plus cost-controlled AI ops.</h1>
+        <p class="lead">
+          Ten production-structured industrial automation, DER telemetry, OT cybersecurity, and Western Sydney data center twin applications unified on one scale-to-zero GCP Cloud Run gateway. Runs live against Cloud Run or 100% locally in Browser Sandbox mode.
+        </p>
+        <div class="hero-actions">
+          <a class="btn primary" href="#workbench">Open Interactive Workbench</a>
+          <a class="btn" href="#projects">Browse 10-App Matrix</a>
+          <a class="btn" href="https://github.com/Allen5288/Industrial-Energy-IOT-Apps-Collection/blob/main/PROJECT_BLUEPRINT.md" target="_blank" rel="noopener">Read Blueprint ↗</a>
+        </div>
+        <div class="stats">
+          <div class="stat">
+            <strong class="mono">10 Apps</strong>
+            <span>2 Live in PR #1 · 8 Queued for Muse</span>
+          </div>
+          <div class="stat">
+            <strong class="mono">$0.00 / mo</strong>
+            <span>Scale-to-Zero Cloud Run + GitHub Pages</span>
+          </div>
+          <div class="stat">
+            <strong class="mono">0 Paid Calls</strong>
+            <span>Real AI Pipeline · Sample Default</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="console-card">
+        <div class="console-head">
+          <div class="console-dots"><i></i><i></i><i></i><span>gateway telemetry &amp; ai budget</span></div>
+          <span id="heroConsoleState">INITIALIZING</span>
+        </div>
+        <pre id="heroConsole">Waiting for gateway check...</pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="workbench">
+    <div class="sec-head">
+      <div>
+        <h2>Interactive OT &amp; AI Operations Workbench</h2>
+        <p>Test the cost-controlled AI Ops Copilot, evaluate Project 01 CSIP-AUS Dynamic Operating Envelopes, and probe gateway endpoints directly.</p>
+      </div>
+    </div>
+
+    <div class="tabs-wrap">
+      <div role="tablist" aria-label="Interactive workbench tools" id="workbenchTablist">
+        <button type="button" role="tab" id="tab-ai" aria-selected="true" tabindex="0" data-panel="panel-ai">AI Ops Copilot (Cost Controlled)</button>
+        <button type="button" role="tab" id="tab-p01" aria-selected="false" tabindex="-1" data-panel="panel-p01">P01: CSIP-AUS DOE Enforcer</button>
+        <button type="button" role="tab" id="tab-api" aria-selected="false" tabindex="-1" data-panel="panel-api">Gateway Health &amp; API Tester</button>
+      </div>
+    </div>
+
+    <!-- Tab 1: AI Ops Copilot -->
+    <div role="tabpanel" id="panel-ai" aria-labelledby="tab-ai">
+      <div class="panel-shell">
+        <div class="panel-head">
+          <strong>P10 — Guarded Read-Only AI Operations Copilot</strong>
+          <span id="aiModeChip">Provider: sample · $0.0000 actual spend</span>
+        </div>
+        <div class="panel-body">
+          <div class="ai-grid">
+            <div>
+              <form class="prompt-form" id="aiAskForm">
+                <input id="aiQuestionInput" type="text" maxlength="1000" placeholder="Ask about Site 4 curtailment, SOCI Act reporting, or test a red-team injection..." value="Why did Site 4 curtail export at 14:30 on feeder SYD-NW-04?">
+                <button class="btn primary" type="submit" id="aiAskBtn">Ask Copilot</button>
+              </form>
+
+              <div class="sample-chips" id="samplePromptsContainer"></div>
+
+              <div class="answer-box" id="aiAnswerBox">Select a sample prompt or submit an operational question to inspect grounded retrieval, OWASP guardrails, and token cost accounting.</div>
+            </div>
+
+            <div class="inspector-box">
+              <div>
+                <div class="sub-title">AI Pipeline &amp; Guardrail Inspector</div>
+                <div class="badge-row">
+                  <span class="pill-tag info" id="aiProviderBadge">sample</span>
+                  <span class="pill-tag ok" id="aiGuardrailBadge">READY</span>
+                  <span class="pill-tag" id="aiLiveCallBadge">live_api_called: false</span>
+                </div>
+              </div>
+
+              <div>
+                <div class="sub-title">Cost Control Telemetry</div>
+                <div class="cost-grid">
+                  <div class="cost-cell">
+                    <strong id="aiActualCost">$0.000000</strong>
+                    <span>Actual Spend (USD)</span>
+                  </div>
+                  <div class="cost-cell">
+                    <strong id="aiGeminiCost">$0.000144</strong>
+                    <span>If Gemini Flash</span>
+                  </div>
+                  <div class="cost-cell">
+                    <strong id="aiTokenCount">0 / 0</strong>
+                    <span>Prompt / Out Tokens</span>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="sub-title">Read-Only Tool Trace</div>
+                <div class="trace-list" id="aiToolTrace"></div>
+              </div>
+
+              <div>
+                <div class="sub-title">Grounded Telemetry Citations</div>
+                <div class="cite-list" id="aiCitations"></div>
+              </div>
+
+              <div>
+                <div class="sub-title">CI Golden &amp; Red-Team Eval Gate</div>
+                <div class="trace-row mono" id="aiEvalBadge">Running local eval check...</div>
+              </div>
+
+              <details class="prompt-details">
+                <summary>Inspect Assembled System + Context Prompt</summary>
+                <pre id="aiPromptPreview">Submit a question to view the exact system and retrieved-context messages passed to the LLM client interface.</pre>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 2: P01 CSIP-AUS DOE Enforcer -->
+    <div role="tabpanel" id="panel-p01" aria-labelledby="tab-p01" hidden>
+      <div class="panel-shell">
+        <div class="panel-head">
+          <strong>P01 — CSIP-AUS v1.2 DER Telemetry &amp; DOE Clamping Engine</strong>
+          <span>Deterministic safety physics · Zero LLM involvement</span>
+        </div>
+        <div class="panel-body">
+          <div class="lab-grid">
+            <div class="form-box">
+              <div class="field">
+                <label for="p01Lfdi">Device LFDI (40-Hex Truncated SHA-256)</label>
+                <input id="p01Lfdi" type="text" class="mono" value="A4F19C308E22B710D445018E99C77B1204A8E61F">
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p01Solar">Solar Generation (W)</label>
+                  <input id="p01Solar" type="number" min="0" step="100" value="7400">
+                </div>
+                <div class="field">
+                  <label for="p01Load">Site Load (W)</label>
+                  <input id="p01Load" type="number" min="0" step="100" value="1200">
+                </div>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p01Battery">Battery Power (W, +disch / -chg)</label>
+                  <input id="p01Battery" type="number" step="100" value="0">
+                </div>
+                <div class="field">
+                  <label for="p01DoeLimit">Active DNSP DOE Limit (W)</label>
+                  <input id="p01DoeLimit" type="number" min="0" step="100" value="5000">
+                </div>
+              </div>
+              <label class="check-row">
+                <input id="p01Backstop" type="checkbox">
+                <span>Simulate DNSP Emergency Backstop (0 W Export Curtailment)</span>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn primary sm" type="button" id="p01EvalBtn">Evaluate Setpoint</button>
+                <button class="btn sm" type="button" id="p01FailsafeBtn">Simulate Comms Loss (420s)</button>
+                <button class="btn sm" type="button" id="p01BadLfdiBtn">Test Invalid LFDI (422)</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="kpi-row">
+                <div class="kpi">
+                  <strong id="p01NetOut">6200 W</strong>
+                  <span>Net Available Export</span>
+                </div>
+                <div class="kpi">
+                  <strong id="p01ClampedOut">5000 W</strong>
+                  <span>Clamped Safe Setpoint</span>
+                </div>
+                <div class="kpi">
+                  <strong id="p01StatusOut">CLAMPED</strong>
+                  <span>Compliance State</span>
+                </div>
+              </div>
+              <div class="console-card">
+                <div class="console-head">
+                  <span>POST /api/v1/p01/site/evaluate</span>
+                  <span id="p01HttpMeta">READY</span>
+                </div>
+                <pre id="p01Console">Click "Evaluate Setpoint" to execute deterministic CSIP-AUS clamping.</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Gateway Health & API Tester -->
+    <div role="tabpanel" id="panel-api" aria-labelledby="tab-api" hidden>
+      <div class="panel-shell">
+        <div class="panel-head">
+          <strong>Unified Cloud Run Gateway Diagnostics</strong>
+          <span>Security Headers · Strict CORS · 64 KB Cap · Per-IP Rate Limiter</span>
+        </div>
+        <div class="panel-body">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+            <button class="btn sm primary" type="button" data-probe="/healthz">GET /healthz</button>
+            <button class="btn sm" type="button" data-probe="/readyz">GET /readyz</button>
+            <button class="btn sm" type="button" data-probe="/api/v1/catalog">GET /api/v1/catalog</button>
+            <button class="btn sm" type="button" data-probe="/api/v1/ai/status">GET /api/v1/ai/status</button>
+            <button class="btn sm" type="button" data-probe="/api/v1/p10/eval/summary">GET /api/v1/p10/eval/summary</button>
+          </div>
+          <div class="console-card">
+            <div class="console-head">
+              <span id="probePath">GET /healthz</span>
+              <span id="probeMeta">READY</span>
+            </div>
+            <pre id="probeConsole">Select an endpoint above to inspect live Cloud Run or Browser Sandbox JSON payloads.</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="projects">
+    <div class="sec-head">
+      <div>
+        <h2>10-Project Industrial, Energy &amp; OT Roadmap</h2>
+        <p>Filter by domain or search standards, NSW utilities, and endpoints. Live modules ship in PR #1; planned modules roll out daily via Muse.</p>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <div class="filter-pills" id="domainFilters">
+        <button class="filter-pill active" type="button" data-domain="ALL">All (10)</button>
+        <button class="filter-pill" type="button" data-domain="NSW Grid">NSW Grid</button>
+        <button class="filter-pill" type="button" data-domain="OT Security">OT Security</button>
+        <button class="filter-pill" type="button" data-domain="Data Center">Data Center</button>
+        <button class="filter-pill" type="button" data-domain="AI Security">AI Security</button>
+      </div>
+      <input class="search-input" id="projectSearch" type="search" placeholder="Search standards, APIs, employers...">
+    </div>
+
+    <div class="grid-2" id="projectGrid"></div>
+  </section>
+
+  <section class="section" id="architecture">
+    <div class="sec-head">
+      <div>
+        <h2>Architecture &amp; Cost-Control Principles</h2>
+        <p>Engineered to match Allen5288's production GCP Cloud Run pattern while maintaining strict separation between deterministic OT physics and AI synthesis.</p>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <div class="card-top">
+          <span class="pill-tag ok">$0 / Month Target</span>
+        </div>
+        <h3>Scale-to-Zero Cloud Run</h3>
+        <p>Single FastAPI service (<code>min=0, max=1, 1 vCPU, 512Mi</code>) with Artifact Registry 3-tag cleanup, bounded in-memory ring buffers, and zero 24/7 Cloud SQL or Redis charges.</p>
+      </div>
+      <div class="card">
+        <div class="card-top">
+          <span class="pill-tag info">Real AI · $0 Sample Default</span>
+        </div>
+        <h3>Dual-Provider AI Architecture</h3>
+        <p>Full Gemini, OpenAI, and Azure OpenAI REST clients sit behind a daily request cap and OWASP ASI01/ASI02 guardrails, defaulting to grounded internal sample synthesis with zero external API calls.</p>
+      </div>
+      <div class="card">
+        <div class="card-top">
+          <span class="pill-tag warn">Muse 5-Day Cadence</span>
+        </div>
+        <h3>Daily Incremental Rollout</h3>
+        <p>Projects 01–10 follow a repeatable 5-day build cycle tracked in <code>PROGRESS.md</code>: deterministic physics/rules, FastAPI router, fault injection, sandbox UI, and compliance benchmarks.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <strong>Explore all collection showcases</strong>
+    <div class="switcher">
+      <a href="https://allen5288.github.io/">← Main Portfolio</a>
+      <a href="https://allen5288.github.io/AI-Apps-Collection/">AI &amp; RAG</a>
+      <a href="https://allen5288.github.io/AWS-Apps-Collection/">AWS</a>
+      <a href="https://allen5288.github.io/Azure-Apps-Collection/">Azure</a>
+      <a href="https://allen5288.github.io/GCP-Apps-Collection/">GCP</a>
+      <a href="https://allen5288.github.io/NodeJS-Apps-Collection/">Node.js</a>
+      <a href="https://allen5288.github.io/Python-Apps-Collection/">Python</a>
+      <a href="https://allen5288.github.io/React-Apps-Collection/">React</a>
+      <a href="https://allen5288.github.io/Devops-Apps-Collection/">DevOps</a>
+      <a class="current" href="https://allen5288.github.io/Industrial-Energy-IOT-Apps-Collection/">Industrial &amp; OT</a>
+    </div>
+    <div>Built by <strong>Allen Xie</strong> (Sydney, Australia) · Source code at <a href="https://github.com/Allen5288/Industrial-Energy-IOT-Apps-Collection" target="_blank" rel="noopener">github.com/Allen5288/Industrial-Energy-IOT-Apps-Collection</a></div>
+  </div>
+</footer>
+
+<script src="./app.js"></script>
+</body>
+</html>
