@@ -73,7 +73,7 @@ python3 -m http.server 3000 --directory docs
 
 ---
 
-## Muse Day 0 GCP & GitHub Pages Handoff
+## Day 0 GCP & GitHub Pages Handoff
 
 Once PR #1 is merged to `main`:
 
