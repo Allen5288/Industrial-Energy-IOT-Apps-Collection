@@ -59,7 +59,13 @@ def evaluate_site(
     if backstop:
         active_limit = 0.0
     elif request.override_doe_exp_lim_w is not None:
-        active_limit = float(request.override_doe_exp_lim_w)
+        # Fault-injection hardening (Day 3): a site-supplied override
+        # may only tighten the DNSP envelope, never relax it. The
+        # showcase slider uses this field to explore lower limits;
+        # letting it raise the ceiling would let any caller talk its
+        # way past the published DOE, which is the one thing an
+        # operating envelope must not allow.
+        active_limit = min(float(doe.op_mod_exp_lim_w), float(request.override_doe_exp_lim_w))
     else:
         active_limit = float(doe.op_mod_exp_lim_w)
 
@@ -96,6 +102,8 @@ def simulate_failsafe(
     doe: DoeEnvelope = DEFAULT_DOE,
 ) -> FailsafeSimResponse:
     """Verify automatic local export cap fallback when DNSP heartbeat expires."""
+    if heartbeat_age_sec < 0:
+        raise ValueError("heartbeat_age_sec must not be negative.")
     comms_lost = heartbeat_age_sec > doe.heartbeat_timeout_sec
     if comms_lost:
         return FailsafeSimResponse(
@@ -141,7 +149,11 @@ _MRID_HEX_RE = re.compile(r"^[0-9A-Fa-f]{32}$")
 # which is how a DNSP tightens or relaxes a limit intraday. The
 # store is in-memory on purpose — the gateway is scale-to-zero and
 # a restart falls back to DEFAULT_DOE rather than to no limit.
-_PUBLISHED_ENVELOPES: dict[tuple[str, str], DoeEnvelope] = {}
+# Each entry keeps its validity window (Day 3): an envelope only
+# governs inside [valid_from, valid_until); outside that window the
+# site drops to the envelope's local failsafe cap instead of
+# silently keeping a stale limit (or relaxing back to the default).
+_PUBLISHED_ENVELOPES: dict[tuple[str, str], tuple[DoeEnvelope, datetime, datetime]] = {}
 
 
 def _parse_iso8601(value: str, field: str) -> datetime:
@@ -154,12 +166,20 @@ def _parse_iso8601(value: str, field: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def publish_doe(request: DoePublishRequest) -> DoePublishResponse:
+def publish_doe(
+    request: DoePublishRequest, now: datetime | None = None
+) -> DoePublishResponse:
     """Validate and store a DNSP-published dynamic envelope.
 
     Rejects (ValueError -> HTTP 422): a malformed LFDI or mRID in
     the MirrorUsagePoint block, an unparseable or timezone-naive
-    validity window, and a window that ends before it starts.
+    validity window, a window that ends before it starts, and
+    (Day 3) a window that has already expired — replaying a stale
+    envelope must not resurrect an old, possibly looser limit.
+    A future-dated window is accepted as a scheduled envelope; it
+    supersedes the current one immediately, and until it opens the
+    site runs on the failsafe cap (see get_active_doe), so a
+    pre-publish can only ever tighten, never relax.
     """
     mup = request.mirror_usage_point
     if not validate_lfdi(mup.lfdi):
@@ -176,6 +196,11 @@ def publish_doe(request: DoePublishRequest) -> DoePublishResponse:
     valid_until = _parse_iso8601(request.valid_until, "valid_until")
     if valid_until <= valid_from:
         raise ValueError("valid_until must be after valid_from.")
+    checked_at = (now or datetime.now(UTC)).astimezone(UTC)
+    if valid_until <= checked_at:
+        raise ValueError(
+            "valid_until is in the past: refusing to publish an expired envelope."
+        )
 
     envelope = DoeEnvelope(
         feeder_id=request.feeder_id,
@@ -190,7 +215,7 @@ def publish_doe(request: DoePublishRequest) -> DoePublishResponse:
     )
     key = (request.feeder_id, request.site_id)
     superseded = key in _PUBLISHED_ENVELOPES
-    _PUBLISHED_ENVELOPES[key] = envelope
+    _PUBLISHED_ENVELOPES[key] = (envelope, valid_from, valid_until)
 
     # Deterministic id: the same publish payload always names the
     # same envelope, so a DNSP retry is recognisable as a retry.
@@ -227,11 +252,65 @@ def publish_doe(request: DoePublishRequest) -> DoePublishResponse:
     )
 
 
+def _failsafe_variant(envelope: DoeEnvelope) -> DoeEnvelope:
+    """The envelope as it applies outside its validity window.
+
+    Export drops to the local failsafe cap, but never rises above
+    the published limit, and an Emergency Backstop stays at 0 W —
+    expiry must not be a way to escape a curtailment.
+    """
+    cap = 0.0 if envelope.emergency_backstop else envelope.failsafe_exp_lim_w
+    return envelope.model_copy(
+        update={"op_mod_exp_lim_w": min(envelope.op_mod_exp_lim_w, cap)}
+    )
+
+
 def get_active_doe(
-    feeder_id: str = DEFAULT_DOE.feeder_id, site_id: str = DEFAULT_DOE.site_id
+    feeder_id: str = DEFAULT_DOE.feeder_id,
+    site_id: str = DEFAULT_DOE.site_id,
+    now: datetime | None = None,
 ) -> DoeEnvelope:
-    """Return the published envelope for a site, else the default."""
-    return _PUBLISHED_ENVELOPES.get((feeder_id, site_id), DEFAULT_DOE)
+    """Return the envelope governing a site at ``now``.
+
+    Inside its validity window that is the published envelope.
+    Before the window opens or after it expires it is the
+    failsafe variant of that envelope — the same transition the
+    comms-loss failsafe makes, driven by the clock instead of the
+    heartbeat. With nothing published, the default envelope.
+    """
+    stored = _PUBLISHED_ENVELOPES.get((feeder_id, site_id))
+    if stored is None:
+        return DEFAULT_DOE
+    envelope, valid_from, valid_until = stored
+    checked_at = (now or datetime.now(UTC)).astimezone(UTC)
+    if valid_from <= checked_at < valid_until:
+        return envelope
+    return _failsafe_variant(envelope)
+
+
+def describe_active_doe(
+    feeder_id: str = DEFAULT_DOE.feeder_id,
+    site_id: str = DEFAULT_DOE.site_id,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Active envelope plus why it is the one governing (Day 3)."""
+    stored = _PUBLISHED_ENVELOPES.get((feeder_id, site_id))
+    if stored is None:
+        return {"active_doe": DEFAULT_DOE.model_dump(), "window_status": "DEFAULT"}
+    envelope, valid_from, valid_until = stored
+    checked_at = (now or datetime.now(UTC)).astimezone(UTC)
+    if checked_at < valid_from:
+        status = "NOT_YET_VALID_FAILSAFE"
+    elif checked_at >= valid_until:
+        status = "EXPIRED_FAILSAFE"
+    else:
+        status = "ACTIVE"
+    return {
+        "active_doe": get_active_doe(feeder_id, site_id, now=checked_at).model_dump(),
+        "window_status": status,
+        "valid_from": valid_from.isoformat().replace("+00:00", "Z"),
+        "valid_until": valid_until.isoformat().replace("+00:00", "Z"),
+    }
 
 
 def clear_published_envelopes() -> None:

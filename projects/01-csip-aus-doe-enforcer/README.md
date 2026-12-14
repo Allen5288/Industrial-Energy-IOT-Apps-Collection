@@ -1,6 +1,6 @@
 # Project 01 — CSIP-AUS DER Telemetry & DOE Enforcer
 
-> **API Prefix:** `/api/v1/p01` · **Standards:** CSIP-AUS v1.2 (IEEE 2030.5 / TS5573:2025) · **Status:** Day 2 — dynamic envelope publish
+> **API Prefix:** `/api/v1/p01` · **Standards:** CSIP-AUS v1.2 (IEEE 2030.5 / TS5573:2025) · **Status:** Day 3 — security & fault injection
 
 Simulates an NSW DNSP Utility Server issuing Dynamic Operating Envelopes (`OpModExpLimW`, `OpModImpLimW`, `OpModGenLimW`) and Emergency Backstop (`0 W` export curtailment) to distributed solar/battery inverters.
 
@@ -39,13 +39,56 @@ retry of the same publish is recognisable as a retry.
 
 Honest limits: the store is in-memory, so a gateway restart falls
 back to the default 5000 W envelope — safe (never no limit), but not
-durable, and there is no authentication on the publish endpoint yet.
-Both are Day 3 territory (fault injection and security), along with
-expiry enforcement of the validity window.
+durable. Day 3 below adds publish authentication and validity-window
+expiry enforcement.
+
+## Day 3 — Security & adversarial fault injection (2026-12-15)
+
+Day 2 made the envelope dynamic; Day 3 tries to break it. The
+invariant across `tests/test_p01_doe_fault_injection.py` is that a
+fault may tighten the limit or reject the request, but it may never
+loosen it:
+
+- **Publish authentication:** when `DOE_PUBLISH_API_KEY` is set,
+  `POST /doe/publish` requires it as `X-API-Key` or
+  `Authorization: Bearer <key>` (constant-time comparison), returns
+  `401` otherwise, and a rejected publish leaves the active
+  envelope untouched. When the variable is unset the endpoint stays
+  open so the public showcase demo works, and `GET /status` reports
+  `publish_auth_required` so that trade-off is visible, not silent.
+  Set the variable in the Cloud Run environment / Secret Manager to
+  enforce it on the live gateway.
+- **Validity-window enforcement:** publishing an already-expired
+  envelope is rejected (`422`), so a replayed stale envelope cannot
+  resurrect an old limit. Inside its window a published envelope
+  governs; before it opens or after it expires the site drops to
+  that envelope's local failsafe cap (default 1500 W) instead of
+  relaxing back to the 5000 W default, and an expired Emergency
+  Backstop stays at 0 W. `GET /doe/active` now reports
+  `window_status` (`DEFAULT` / `ACTIVE` /
+  `NOT_YET_VALID_FAILSAFE` / `EXPIRED_FAILSAFE`) so an operator can
+  see which limit is actually governing and why. A future-dated
+  publish supersedes immediately and failsafes until its window
+  opens, so pre-publishing can only tighten.
+- **A site cannot raise its own limit:** `override_doe_exp_lim_w` in
+  telemetry may only tighten the published envelope
+  (`min(envelope, override)`), an inflated `requested_export_w`
+  still clamps, and `emergency_backstop: false` cannot cancel a
+  published backstop.
+- **Fault cases:** malformed LFDIs (39/41 chars, non-hex, embedded
+  space, empty, `0x`-prefixed; lowercase hex stays valid), negative
+  net load and hard battery charging flooring export at 0 W,
+  negative solar/load rejected, and the exact heartbeat boundary —
+  300 s still live, 301 s on the local failsafe cap, nonsense ages
+  rejected.
+
+Still in-memory: a gateway restart falls back to the default
+envelope. That remains safe (never no limit) rather than durable,
+which is the right failure direction for a scale-to-zero demo.
 
 ## 5-Day Completion Plan
 - [x] **Day 1 (Baseline):** LFDI validation + deterministic DOE clamping engine (`engine.py`)
 - [x] **Day 2:** Add `POST /api/v1/p01/doe/publish` dynamic DNSP envelope store & `MirrorUsagePoint` validation
-- [ ] **Day 3:** Adversarial fault-injection tests (expired heartbeat transitions, malformed LFDIs, negative net load)
+- [x] **Day 3:** Adversarial fault-injection tests (expired heartbeat transitions, malformed LFDIs, negative net load), publish API-key auth, validity-window expiry to failsafe
 - [ ] **Day 4:** Enhance `docs/` interactive NSW DOE slider & clamp visualizer
 - [ ] **Day 5:** Architecture diagram, latency/cost notes, and mark Project 01 complete in `PROGRESS.md`
