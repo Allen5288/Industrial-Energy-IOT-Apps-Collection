@@ -24,6 +24,8 @@ PROJECT_CATALOG: list[dict[str, Any]] = [
             "GET /api/v1/p01/status",
             "POST /api/v1/p01/site/evaluate",
             "GET /api/v1/p01/site/failsafe-sim",
+            "POST /api/v1/p01/doe/publish",
+            "GET /api/v1/p01/doe/active",
         ],
     },
     {

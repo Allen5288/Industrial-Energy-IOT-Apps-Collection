@@ -20,7 +20,7 @@ def _payload(lfdi: str, **overrides) -> dict:
         "op_mod_gen_lim_w": 8000,
         "emergency_backstop": False,
         "valid_from": "2026-12-14T00:00:00Z",
-        "valid_until": "2026-12-15T00:00:00Z",
+        "valid_until": "2027-12-14T00:00:00Z",
         "mirror_usage_point": {"lfdi": lfdi, "mrid": VALID_MRID},
     }
     body.update(overrides)
@@ -123,8 +123,8 @@ def test_publish_rejects_bad_mirror_usage_point_and_window() -> None:
             "/api/v1/p01/doe/publish",
             json=_payload(
                 engine.SAMPLE_VALID_LFDI,
-                valid_from="2026-12-15T00:00:00Z",
-                valid_until="2026-12-14T00:00:00Z",
+                valid_from="2027-12-15T00:00:00Z",
+                valid_until="2027-12-14T00:00:00Z",
             ),
         )
         assert bad_window.status_code == 422

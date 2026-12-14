@@ -32,7 +32,7 @@ app.add_middleware(
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Request-Id", "Authorization"],
+    allow_headers=["Content-Type", "X-Request-Id", "Authorization", "X-API-Key"],
     expose_headers=["X-Request-Id", "Retry-After", "X-AI-Provider", "X-AI-Cost-USD"],
 )
 app.add_middleware(SecurityHeadersMiddleware)
