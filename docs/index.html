@@ -183,6 +183,13 @@
         <div class="panel-body">
           <div class="lab-grid">
             <div class="form-box">
+              <div class="preset-row" role="group" aria-label="NSW DOE demo scenarios">
+                <button class="btn sm" type="button" data-p01-preset="midday">Midday solar peak</button>
+                <button class="btn sm" type="button" data-p01-preset="evening">Evening load</button>
+                <button class="btn sm" type="button" data-p01-preset="battery">Battery discharge</button>
+                <button class="btn sm" type="button" data-p01-preset="failsafe">Comms-loss failsafe</button>
+                <button class="btn sm" type="button" data-p01-preset="backstop">Emergency backstop</button>
+              </div>
               <div class="field">
                 <label for="p01Lfdi">Device LFDI (40-Hex Truncated SHA-256)</label>
                 <input id="p01Lfdi" type="text" class="mono" value="A4F19C308E22B710D445018E99C77B1204A8E61F">
@@ -191,20 +198,24 @@
                 <div class="field">
                   <label for="p01Solar">Solar Generation (W)</label>
                   <input id="p01Solar" type="number" min="0" step="100" value="7400">
+                  <input id="p01SolarRange" type="range" min="0" max="10000" step="100" value="7400" aria-label="Solar generation slider (W)">
                 </div>
                 <div class="field">
                   <label for="p01Load">Site Load (W)</label>
                   <input id="p01Load" type="number" min="0" step="100" value="1200">
+                  <input id="p01LoadRange" type="range" min="0" max="6000" step="100" value="1200" aria-label="Site load slider (W)">
                 </div>
               </div>
               <div class="two-fields">
                 <div class="field">
                   <label for="p01Battery">Battery Power (W, +disch / -chg)</label>
                   <input id="p01Battery" type="number" step="100" value="0">
+                  <input id="p01BatteryRange" type="range" min="-5000" max="5000" step="100" value="0" aria-label="Battery power slider (W)">
                 </div>
                 <div class="field">
                   <label for="p01DoeLimit">Active DNSP DOE Limit (W)</label>
                   <input id="p01DoeLimit" type="number" min="0" step="100" value="5000">
+                  <input id="p01DoeLimitRange" type="range" min="0" max="10000" step="100" value="5000" aria-label="DNSP DOE export limit slider (W)">
                 </div>
               </div>
               <label class="check-row">
@@ -216,6 +227,11 @@
                 <button class="btn sm" type="button" id="p01FailsafeBtn">Simulate Comms Loss (420s)</button>
                 <button class="btn sm" type="button" id="p01BadLfdiBtn">Test Invalid LFDI (422)</button>
               </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                <button class="btn sm" type="button" id="p01PublishBtn">Publish Slider Limit as DNSP Envelope (1 h)</button>
+                <button class="btn sm" type="button" id="p01ActiveBtn">Refresh Active Envelope</button>
+              </div>
+              <p class="viz-note" id="p01ActiveDoe">Published ceiling: 5000 W (default envelope, SYD-NW-04). The slider can only tighten it — a site can never talk its way past the published DOE.</p>
             </div>
 
             <div>
@@ -233,9 +249,27 @@
                   <span>Compliance State</span>
                 </div>
               </div>
+              <div class="viz-box">
+                <div class="viz-head">
+                  <strong>DOE clamp visualizer</strong>
+                  <span class="pill-tag warn" id="p01VizStatus">CLAMPED</span>
+                </div>
+                <div class="viz-track" id="p01VizTrack" role="img" aria-label="Export clamp bar">
+                  <div class="viz-export" id="p01VizExport"></div>
+                  <div class="viz-curtailed" id="p01VizCurtailed"></div>
+                  <div class="viz-marker" id="p01VizMarker" title="Effective DOE limit"></div>
+                </div>
+                <div class="viz-scale mono"><span>0 W</span><span id="p01VizScaleMax">10,000 W</span></div>
+                <div class="viz-legend">
+                  <span><i class="viz-swatch export"></i>Exported (clamped setpoint)</span>
+                  <span><i class="viz-swatch curtailed"></i>Curtailed above envelope</span>
+                  <span><i class="viz-swatch marker"></i>Effective limit</span>
+                </div>
+                <p class="viz-note" id="p01VizReadout">Drag a slider — the preview mirrors the deterministic engine exactly. “Evaluate Setpoint” confirms it against the live gateway (or Browser Sandbox).</p>
+              </div>
               <div class="console-card">
                 <div class="console-head">
-                  <span>POST /api/v1/p01/site/evaluate</span>
+                  <span id="p01ConsolePath">POST /api/v1/p01/site/evaluate</span>
                   <span id="p01HttpMeta">READY</span>
                 </div>
                 <pre id="p01Console">Click "Evaluate Setpoint" to execute deterministic CSIP-AUS clamping.</pre>
@@ -255,7 +289,7 @@
         </div>
         <div class="panel-body">
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-            <button class="btn sm primary" type="button" data-probe="/healthz">GET /healthz</button>
+            <button class="btn sm primary" type="button" data-probe="/health">GET /health</button>
             <button class="btn sm" type="button" data-probe="/readyz">GET /readyz</button>
             <button class="btn sm" type="button" data-probe="/api/v1/catalog">GET /api/v1/catalog</button>
             <button class="btn sm" type="button" data-probe="/api/v1/ai/status">GET /api/v1/ai/status</button>
@@ -263,7 +297,7 @@
           </div>
           <div class="console-card">
             <div class="console-head">
-              <span id="probePath">GET /healthz</span>
+              <span id="probePath">GET /health</span>
               <span id="probeMeta">READY</span>
             </div>
             <pre id="probeConsole">Select an endpoint above to inspect live Cloud Run or Browser Sandbox JSON payloads.</pre>

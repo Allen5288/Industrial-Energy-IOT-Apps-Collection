@@ -86,9 +86,34 @@ Still in-memory: a gateway restart falls back to the default
 envelope. That remains safe (never no limit) rather than durable,
 which is the right failure direction for a scale-to-zero demo.
 
+## Day 4 — Interactive DOE Slider & Clamp Visualizer (`docs/`)
+
+The P01 workbench tab is now a live demo, not just a form:
+
+- **Sliders** for solar generation, site load, battery power, and
+  the DNSP DOE export limit, two-way synced with the numeric inputs.
+- **Clamp visualizer:** exported vs curtailed segments with an
+  effective-limit marker, updating on every drag. The preview is a
+  pure function mirroring `engine.evaluate_site()` — including the
+  Day 3 rule that the slider (a site-supplied override) may only
+  tighten the published ceiling, never relax it — so what the bar
+  shows is what `POST /site/evaluate` will confirm.
+- **Scenario presets:** midday solar peak, evening load, battery
+  discharge, comms-loss failsafe (1500 W cap), emergency backstop.
+- **Publish from the page:** "Publish Slider Limit as DNSP
+  Envelope (1 h)" calls `POST /doe/publish` with a
+  `MirrorUsagePoint` block and moves the published ceiling the
+  slider tightens against; "Refresh Active Envelope" reads
+  `GET /doe/active` and shows the governing limit + `window_status`.
+  A `401` (publish API key configured on the gateway) is surfaced
+  as the Day 3 guard working, with the ceiling left unchanged.
+  Browser Sandbox mode mirrors publish/active/evaluate locally with
+  the same tighten-only semantics, so the demo works offline.
+- Gateway health probing uses `GET /health`.
+
 ## 5-Day Completion Plan
 - [x] **Day 1 (Baseline):** LFDI validation + deterministic DOE clamping engine (`engine.py`)
 - [x] **Day 2:** Add `POST /api/v1/p01/doe/publish` dynamic DNSP envelope store & `MirrorUsagePoint` validation
 - [x] **Day 3:** Adversarial fault-injection tests (expired heartbeat transitions, malformed LFDIs, negative net load), publish API-key auth, validity-window expiry to failsafe
-- [ ] **Day 4:** Enhance `docs/` interactive NSW DOE slider & clamp visualizer
+- [x] **Day 4:** Enhance `docs/` interactive NSW DOE slider & clamp visualizer
 - [ ] **Day 5:** Architecture diagram, latency/cost notes, and mark Project 01 complete in `PROGRESS.md`
