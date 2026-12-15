@@ -273,6 +273,13 @@ const SANDBOX_CATALOG = {
 let liveApiBase = "";
 let activeDomain = "ALL";
 let sandboxP01Evaluations = [];
+/* Day 4: the published DNSP ceiling the slider tightens against.
+   Starts at the gateway DEFAULT_DOE (5000 W); publishing an
+   envelope or refreshing /doe/active updates it. The sandbox
+   keeps its own copy so offline behaviour matches the engine:
+   a site-supplied override may only tighten, never relax. */
+let p01PublishedLimitW = 5000;
+let sandboxP01Published = null;
 let sandboxBudget = {
   total_requests_today: 0,
   sample_requests_today: 0,
@@ -474,10 +481,14 @@ function sandboxEvaluateP01(payload) {
     return { ok: false, status: 422, data: { detail: "Invalid LFDI: expected exact 40-character hexadecimal identifier." } };
   }
   const net = Math.max(0, Number(payload.solar_gen_w) + Number(payload.battery_power_w) - Number(payload.site_load_w));
-  const activeLimit = payload.emergency_backstop ? 0 : Number(payload.override_doe_exp_lim_w ?? 5000);
+  const publishedLimit = sandboxP01Published ? sandboxP01Published.op_mod_exp_lim_w : 5000;
+  const publishedBackstop = Boolean(sandboxP01Published && sandboxP01Published.emergency_backstop);
+  const backstop = Boolean(payload.emergency_backstop) || publishedBackstop;
+  const override = payload.override_doe_exp_lim_w;
+  const activeLimit = backstop ? 0 : override == null ? publishedLimit : Math.min(publishedLimit, Number(override));
   const clamped = Math.min(net, activeLimit);
   const curtailed = Math.max(0, net - clamped);
-  const complianceStatus = payload.emergency_backstop ? "CURTAILED_BACKSTOP" : curtailed > 0 ? "CLAMPED" : "COMPLIANT";
+  const complianceStatus = backstop ? "CURTAILED_BACKSTOP" : curtailed > 0 ? "CLAMPED" : "COMPLIANT";
   const result = {
     lfdi_valid: true,
     site_id: "NSW-SITE-04",
@@ -675,6 +686,191 @@ async function handleAskCopilot(question) {
   renderCopilotResult(sandboxAskCopilot(trimmed));
 }
 
+function sandboxPublishP01(payload) {
+  if (!/^[0-9A-Fa-f]{40}$/.test((payload.mirror_usage_point.lfdi || "").trim())) {
+    return { ok: false, status: 422, data: { detail: "Invalid MirrorUsagePoint LFDI: expected exact 40-character hexadecimal identifier." } };
+  }
+  if (payload.op_mod_exp_lim_w > payload.op_mod_gen_lim_w) {
+    return { ok: false, status: 422, data: { detail: "op_mod_exp_lim_w must not exceed op_mod_gen_lim_w" } };
+  }
+  const superseded = sandboxP01Published !== null;
+  sandboxP01Published = { ...payload };
+  return {
+    ok: true,
+    status: 201,
+    data: {
+      envelope_id: "sandbox-" + Math.abs(Math.round(payload.op_mod_exp_lim_w)).toString(16).padStart(8, "0"),
+      feeder_id: payload.feeder_id,
+      site_id: payload.site_id,
+      op_mod_exp_lim_w: payload.op_mod_exp_lim_w,
+      op_mod_imp_lim_w: payload.op_mod_imp_lim_w,
+      op_mod_gen_lim_w: payload.op_mod_gen_lim_w,
+      emergency_backstop: payload.emergency_backstop,
+      valid_from: payload.valid_from,
+      valid_until: payload.valid_until,
+      mirror_usage_point: payload.mirror_usage_point,
+      superseded_previous: superseded,
+      stored_envelope_count: 1,
+      standard: "CSIP-AUS v1.2 (IEEE 2030.5 / TS5573:2025)",
+      published_at: new Date().toISOString()
+    }
+  };
+}
+
+function sandboxActiveP01() {
+  if (!sandboxP01Published) {
+    return { active_doe: { feeder_id: "SYD-NW-04", site_id: "NSW-SITE-04", op_mod_exp_lim_w: 5000, op_mod_imp_lim_w: 10000, op_mod_gen_lim_w: 8000, emergency_backstop: false, failsafe_exp_lim_w: 1500, heartbeat_timeout_sec: 300 }, window_status: "DEFAULT" };
+  }
+  const now = Date.now();
+  const from = Date.parse(sandboxP01Published.valid_from);
+  const until = Date.parse(sandboxP01Published.valid_until);
+  const windowStatus = now < from ? "NOT_YET_VALID_FAILSAFE" : now >= until ? "EXPIRED_FAILSAFE" : "ACTIVE";
+  const governing = windowStatus === "ACTIVE"
+    ? sandboxP01Published.op_mod_exp_lim_w
+    : Math.min(sandboxP01Published.op_mod_exp_lim_w, sandboxP01Published.emergency_backstop ? 0 : sandboxP01Published.failsafe_exp_lim_w);
+  return {
+    active_doe: { feeder_id: sandboxP01Published.feeder_id, site_id: sandboxP01Published.site_id, op_mod_exp_lim_w: governing, op_mod_imp_lim_w: sandboxP01Published.op_mod_imp_lim_w, op_mod_gen_lim_w: sandboxP01Published.op_mod_gen_lim_w, emergency_backstop: sandboxP01Published.emergency_backstop, failsafe_exp_lim_w: sandboxP01Published.failsafe_exp_lim_w, heartbeat_timeout_sec: sandboxP01Published.heartbeat_timeout_sec },
+    window_status: windowStatus,
+    valid_from: sandboxP01Published.valid_from,
+    valid_until: sandboxP01Published.valid_until
+  };
+}
+
+/* Pure preview mirroring projects/01-csip-aus-doe-enforcer/engine.py
+   evaluate_site(): net = max(0, solar + battery - load); the slider
+   override only tightens the published ceiling; backstop forces 0. */
+function computeP01Preview({ solarW, loadW, batteryW, sliderLimitW, publishedLimitW, backstop }) {
+  const net = Math.max(0, solarW + batteryW - loadW);
+  const effectiveLimit = backstop ? 0 : Math.min(publishedLimitW, sliderLimitW);
+  const clamped = Math.min(net, effectiveLimit);
+  const curtailed = Math.max(0, net - clamped);
+  const status = backstop ? "CURTAILED_BACKSTOP" : curtailed > 0 ? "CLAMPED" : "COMPLIANT";
+  return { net, effectiveLimit, clamped, curtailed, status };
+}
+
+const P01_PRESETS = {
+  midday: { solar: 7400, load: 1200, battery: 0, limit: 5000, backstop: false },
+  evening: { solar: 400, load: 3800, battery: 0, limit: 5000, backstop: false },
+  battery: { solar: 1500, load: 900, battery: 4000, limit: 3000, backstop: false },
+  failsafe: { solar: 7400, load: 1200, battery: 0, limit: 1500, backstop: false },
+  backstop: { solar: 7400, load: 1200, battery: 0, limit: 5000, backstop: true }
+};
+
+function fmtW(w) { return `${Math.round(w).toLocaleString("en-AU")} W`; }
+
+function renderP01Visualizer() {
+  const preview = computeP01Preview({
+    solarW: Number(document.getElementById("p01Solar").value || 0),
+    loadW: Number(document.getElementById("p01Load").value || 0),
+    batteryW: Number(document.getElementById("p01Battery").value || 0),
+    sliderLimitW: Number(document.getElementById("p01DoeLimit").value || 0),
+    publishedLimitW: p01PublishedLimitW,
+    backstop: Boolean(document.getElementById("p01Backstop").checked)
+  });
+  const scale = Math.max(10000, preview.net, preview.effectiveLimit);
+  const pct = (w) => `${Math.max(0, Math.min(100, (w / scale) * 100))}%`;
+  document.getElementById("p01VizExport").style.width = pct(preview.clamped);
+  document.getElementById("p01VizCurtailed").style.width = pct(preview.curtailed);
+  document.getElementById("p01VizMarker").style.left = pct(preview.effectiveLimit);
+  document.getElementById("p01VizScaleMax").textContent = fmtW(scale);
+  const badge = document.getElementById("p01VizStatus");
+  badge.textContent = preview.status;
+  badge.className = `pill-tag ${preview.status === "COMPLIANT" ? "ok" : preview.status === "CLAMPED" ? "warn" : "bad"}`;
+  document.getElementById("p01VizTrack").setAttribute("aria-label",
+    `Net export ${fmtW(preview.net)}, effective DOE limit ${fmtW(preview.effectiveLimit)}, exported ${fmtW(preview.clamped)}, curtailed ${fmtW(preview.curtailed)} (${preview.status})`);
+  document.getElementById("p01VizReadout").textContent =
+    `Net available ${fmtW(preview.net)} · slider ${fmtW(Number(document.getElementById("p01DoeLimit").value || 0))} · published ceiling ${fmtW(p01PublishedLimitW)} · effective limit ${fmtW(preview.effectiveLimit)} · exported ${fmtW(preview.clamped)} · curtailed ${fmtW(preview.curtailed)}. Preview mirrors the engine; “Evaluate Setpoint” confirms via ${liveApiBase ? "the live gateway" : "Browser Sandbox"}.`;
+  document.getElementById("p01NetOut").textContent = fmtW(preview.net);
+  document.getElementById("p01ClampedOut").textContent = fmtW(preview.clamped);
+  document.getElementById("p01StatusOut").textContent = preview.status;
+  return preview;
+}
+
+function applyP01Preset(name) {
+  const preset = P01_PRESETS[name];
+  if (!preset) return;
+  const pairs = [["p01Solar", "p01SolarRange", preset.solar], ["p01Load", "p01LoadRange", preset.load],
+    ["p01Battery", "p01BatteryRange", preset.battery], ["p01DoeLimit", "p01DoeLimitRange", preset.limit]];
+  for (const [numId, rangeId, value] of pairs) {
+    document.getElementById(numId).value = value;
+    document.getElementById(rangeId).value = value;
+  }
+  document.getElementById("p01Backstop").checked = preset.backstop;
+  renderP01Visualizer();
+}
+
+function showP01Result(pathLabel, status, data) {
+  document.getElementById("p01ConsolePath").textContent = pathLabel;
+  document.getElementById("p01HttpMeta").textContent = `HTTP ${status}`;
+  document.getElementById("p01Console").textContent = JSON.stringify(data, null, 2);
+}
+
+async function runP01Publish() {
+  const sliderLimit = Number(document.getElementById("p01DoeLimit").value || 0);
+  const now = new Date();
+  const payload = {
+    feeder_id: "SYD-NW-04",
+    site_id: "NSW-SITE-04",
+    op_mod_exp_lim_w: sliderLimit,
+    op_mod_imp_lim_w: 10000,
+    op_mod_gen_lim_w: Math.max(8000, sliderLimit),
+    emergency_backstop: Boolean(document.getElementById("p01Backstop").checked),
+    failsafe_exp_lim_w: 1500,
+    heartbeat_timeout_sec: 300,
+    valid_from: now.toISOString(),
+    valid_until: new Date(now.getTime() + 60 * 60 * 1000).toISOString(),
+    mirror_usage_point: {
+      lfdi: document.getElementById("p01Lfdi").value.trim(),
+      mrid: "A4F19C308E22B710D445018E99C77B12",
+      description: "NSW-SITE-04 rooftop PV + battery (showcase)"
+    }
+  };
+  let status;
+  let data;
+  if (liveApiBase) {
+    const res = await fetch(`${liveApiBase}/api/v1/p01/doe/publish`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    status = res.status;
+    data = await res.json();
+  } else {
+    const sb = sandboxPublishP01(payload);
+    status = sb.status;
+    data = sb.data;
+  }
+  showP01Result("POST /api/v1/p01/doe/publish", status, data);
+  if (status === 201) {
+    p01PublishedLimitW = Number(data.op_mod_exp_lim_w);
+    document.getElementById("p01ActiveDoe").textContent =
+      `Published ceiling: ${fmtW(p01PublishedLimitW)} on SYD-NW-04 until ${data.valid_until}${data.emergency_backstop ? " (Emergency Backstop)" : ""}. The slider can only tighten it from here.`;
+  } else if (status === 401) {
+    document.getElementById("p01ActiveDoe").textContent =
+      "Publish rejected (401): this gateway requires a DOE publish API key, so the published ceiling is unchanged. That is the Day 3 control-plane guard working as intended.";
+  }
+  renderP01Visualizer();
+}
+
+async function runP01Active() {
+  let status = 200;
+  let data;
+  if (liveApiBase) {
+    const res = await fetch(`${liveApiBase}/api/v1/p01/doe/active?feeder_id=SYD-NW-04&site_id=NSW-SITE-04`);
+    status = res.status;
+    data = await res.json();
+  } else {
+    data = sandboxActiveP01();
+  }
+  showP01Result("GET /api/v1/p01/doe/active", status, data);
+  if (status === 200 && data.active_doe) {
+    p01PublishedLimitW = Number(data.active_doe.op_mod_exp_lim_w);
+    document.getElementById("p01ActiveDoe").textContent =
+      `Published ceiling: ${fmtW(p01PublishedLimitW)} on SYD-NW-04 (window: ${data.window_status}). The slider can only tighten it — a site can never talk its way past the published DOE.`;
+  }
+  renderP01Visualizer();
+}
+
 async function runP01Evaluate(overrideLfdi) {
   const lfdiEl = document.getElementById("p01Lfdi");
   if (overrideLfdi !== undefined) lfdiEl.value = overrideLfdi;
@@ -703,8 +899,7 @@ async function runP01Evaluate(overrideLfdi) {
     data = sb.data;
   }
 
-  document.getElementById("p01HttpMeta").textContent = `HTTP ${status}`;
-  document.getElementById("p01Console").textContent = JSON.stringify(data, null, 2);
+  showP01Result("POST /api/v1/p01/site/evaluate", status, data);
   if (status === 200) {
     document.getElementById("p01NetOut").textContent = `${data.net_available_export_w} W`;
     document.getElementById("p01ClampedOut").textContent = `${data.clamped_export_w} W`;
@@ -732,10 +927,9 @@ async function runP01Failsafe() {
       compliance_note: "DNSP heartbeat expired (420s > 300s); autonomous local failsafe clamped export ceiling to 1500 W."
     };
   }
-  document.getElementById("p01HttpMeta").textContent = `HTTP ${status} (failsafe-sim)`;
+  showP01Result("GET /api/v1/p01/site/failsafe-sim?heartbeat_age_sec=420", status, data);
   document.getElementById("p01ClampedOut").textContent = `${data.applied_export_limit_w} W`;
   document.getElementById("p01StatusOut").textContent = data.mode;
-  document.getElementById("p01Console").textContent = JSON.stringify(data, null, 2);
 }
 
 async function runProbe(path) {
@@ -899,6 +1093,20 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("p01EvalBtn").addEventListener("click", () => runP01Evaluate());
   document.getElementById("p01FailsafeBtn").addEventListener("click", runP01Failsafe);
   document.getElementById("p01BadLfdiBtn").addEventListener("click", () => runP01Evaluate("BAD-LFDI"));
+  document.getElementById("p01PublishBtn").addEventListener("click", runP01Publish);
+  document.getElementById("p01ActiveBtn").addEventListener("click", runP01Active);
+  for (const btn of document.querySelectorAll("[data-p01-preset]")) {
+    btn.addEventListener("click", () => applyP01Preset(btn.getAttribute("data-p01-preset")));
+  }
+  for (const [numId, rangeId] of [["p01Solar", "p01SolarRange"], ["p01Load", "p01LoadRange"],
+      ["p01Battery", "p01BatteryRange"], ["p01DoeLimit", "p01DoeLimitRange"]]) {
+    const numEl = document.getElementById(numId);
+    const rangeEl = document.getElementById(rangeId);
+    rangeEl.addEventListener("input", () => { numEl.value = rangeEl.value; renderP01Visualizer(); });
+    numEl.addEventListener("input", () => { rangeEl.value = numEl.value; renderP01Visualizer(); });
+  }
+  document.getElementById("p01Backstop").addEventListener("change", renderP01Visualizer);
+  renderP01Visualizer();
 
   for (const btn of document.querySelectorAll("[data-probe]")) {
     btn.addEventListener("click", () => runProbe(btn.getAttribute("data-probe")));
