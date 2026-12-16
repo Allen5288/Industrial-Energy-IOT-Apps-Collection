@@ -24,6 +24,14 @@ dev = [
   "ruff>=0.7,<1.0",
 ]
 
+# Explicit package list: setuptools flat-layout auto-discovery refuses
+# this repo because gateway/, projects/, docs/, infra/ and tests/ all
+# sit at the top level, which broke `pip install -e ".[dev]"`. Only
+# gateway is an importable package; numbered projects/ folders are
+# loaded from disk by gateway/loader.py and are not shipped as packages.
+[tool.setuptools]
+packages = ["gateway", "gateway.ai"]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100
