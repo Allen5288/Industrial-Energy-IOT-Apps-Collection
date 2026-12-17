@@ -1,4 +1,4 @@
-FROM python:3.12-slim AS builder
+FROM mirror.gcr.io/library/python:3.12-slim AS builder
 WORKDIR /build
 COPY requirements.txt ./requirements.txt
 RUN python -m venv /opt/venv && \
@@ -7,7 +7,7 @@ RUN python -m venv /opt/venv && \
     /opt/venv/bin/pip uninstall -y pip setuptools wheel || true && \
     rm -rf /opt/venv/lib/python3.12/site-packages/pip* /opt/venv/bin/pip*
 
-FROM python:3.12-slim
+FROM mirror.gcr.io/library/python:3.12-slim
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PORT=8080 \
