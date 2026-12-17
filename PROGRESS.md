@@ -24,12 +24,12 @@ This file is maintained for daily commits alongside [`PROJECT_BLUEPRINT.md`](./P
 
 ## Phase B: Daily Commit Cadence (5 Days per Project)
 
-**Active Next Step:** **Project 02 — Day 1** (Project 01 Day 5 docs, compliance table & case close shipped 2026-12-17; next Project 02 AEMO NSW1 battery optimizer Day 1 physics/rules).
+**Active Next Step:** **Project 02 — Day 2** (Project 02 Day 1 LP formulation + NSW1 sample datasets shipped 2026-12-18; next `/scenarios` + `/optimize` endpoints and gateway wiring).
 
 | Project | Folder | Day 1 (Physics/Rules) | Day 2 (API Router) | Day 3 (Security/Faults) | Day 4 (UI + Sandbox) | Day 5 (Docs/Close) | Status |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **01** | `01-csip-aus-doe-enforcer` | `[x]` (Stub) | `[x]` (`/doe/publish`) | `[x]` (Fault injection) | `[x]` (Slider + visualizer) | `[x]` (Docs + compliance) | Complete |
-| **02** | `02-aemo-nsw1-battery-optimizer` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
+| **02** | `02-aemo-nsw1-battery-optimizer` | `[x]` (LP + datasets) | `[ ]` | `[ ]` | `[ ]` | `[ ]` | In progress |
 | **03** | `03-sunspec-modbus-edge-gateway` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
 | **04** | `04-iec62443-purdue-firewall-lab` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
 | **05** | `05-ot-physics-anomaly-detector` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
