@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class BatteryConfig(BaseModel):
@@ -14,22 +14,34 @@ class BatteryConfig(BaseModel):
     normally operated to protect cycle life.
     """
 
-    capacity_kwh: float = Field(default=13.5, gt=0.0, le=100_000.0)
-    max_charge_kw: float = Field(default=5.0, ge=0.0, le=100_000.0)
-    max_discharge_kw: float = Field(default=5.0, ge=0.0, le=100_000.0)
-    soc_min_fraction: float = Field(default=0.10, ge=0.0, le=1.0)
-    soc_max_fraction: float = Field(default=0.95, ge=0.0, le=1.0)
-    initial_soc_fraction: float = Field(default=0.50, ge=0.0, le=1.0)
+    # Day 3 fault hardening: unknown fields are rejected, not
+    # silently dropped. A misspelled ``doe_export_limit_kw`` (or a
+    # misspelled battery limit) must fail loudly with a 422 rather
+    # than optimise as if the caller had set no ceiling at all.
+    model_config = ConfigDict(extra="forbid")
+
+    capacity_kwh: float = Field(default=13.5, gt=0.0, le=100_000.0, allow_inf_nan=False)
+    max_charge_kw: float = Field(default=5.0, ge=0.0, le=100_000.0, allow_inf_nan=False)
+    max_discharge_kw: float = Field(
+        default=5.0, ge=0.0, le=100_000.0, allow_inf_nan=False
+    )
+    soc_min_fraction: float = Field(default=0.10, ge=0.0, le=1.0, allow_inf_nan=False)
+    soc_max_fraction: float = Field(default=0.95, ge=0.0, le=1.0, allow_inf_nan=False)
+    initial_soc_fraction: float = Field(
+        default=0.50, ge=0.0, le=1.0, allow_inf_nan=False
+    )
     charge_efficiency: float = Field(
         default=0.95,
         gt=0.0,
         le=1.0,
+        allow_inf_nan=False,
         description="Fraction of grid energy that lands in the battery",
     )
     discharge_efficiency: float = Field(
         default=0.95,
         gt=0.0,
         le=1.0,
+        allow_inf_nan=False,
         description="Fraction of stored energy delivered to the grid",
     )
 
@@ -53,6 +65,8 @@ class OptimizeRequest(BaseModel):
     the same way with ``interval_minutes=30``.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     prices_aud_per_mwh: list[float] = Field(..., min_length=1, max_length=288)
     interval_minutes: int = Field(default=5, ge=1, le=60)
     battery: BatteryConfig = Field(default_factory=BatteryConfig)
@@ -60,11 +74,14 @@ class OptimizeRequest(BaseModel):
         default=0.05,
         ge=0.0,
         le=10.0,
+        allow_inf_nan=False,
         description="Wear cost per kWh of charge+discharge throughput",
     )
     doe_export_limit_kw: float | None = Field(
         default=None,
         ge=0.0,
+        le=100_000.0,
+        allow_inf_nan=False,
         description=(
             "Hard DNSP dynamic operating envelope export ceiling from "
             "Project 01; caps discharge power when set"
@@ -77,10 +94,15 @@ class OptimizeRequest(BaseModel):
             "not flattered by draining energy that was never paid for"
         ),
     )
-    min_final_soc_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
+    min_final_soc_fraction: float | None = Field(
+        default=None, ge=0.0, le=1.0, allow_inf_nan=False
+    )
 
     @model_validator(mode="after")
     def _prices_within_sanity_bounds(self) -> OptimizeRequest:
+        # NaN/inf elements fail this band check too (every comparison
+        # with NaN is False), so a non-finite price can never reach
+        # the solver as a dispatch signal.
         # Input guard, not a market rule: bundled scenarios span
         # -$45/MWh to the $15,000/MWh evening spike, so anything far
         # outside that band is a caller bug, not a dispatch signal.
@@ -166,17 +188,22 @@ class ScenarioOptimizeRequest(BaseModel):
     price series and interval length come from the named scenario.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     scenario: str = Field(default="normal_day", min_length=1, max_length=64)
     battery: BatteryConfig = Field(default_factory=BatteryConfig)
     degradation_cost_aud_per_kwh: float = Field(
         default=0.05,
         ge=0.0,
         le=10.0,
+        allow_inf_nan=False,
         description="Wear cost per kWh of charge+discharge throughput",
     )
     doe_export_limit_kw: float | None = Field(
         default=None,
         ge=0.0,
+        le=100_000.0,
+        allow_inf_nan=False,
         description=(
             "Hard DNSP dynamic operating envelope export ceiling from "
             "Project 01; caps discharge power when set"
@@ -189,7 +216,9 @@ class ScenarioOptimizeRequest(BaseModel):
             "not flattered by draining energy that was never paid for"
         ),
     )
-    min_final_soc_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
+    min_final_soc_fraction: float | None = Field(
+        default=None, ge=0.0, le=1.0, allow_inf_nan=False
+    )
 
     @model_validator(mode="after")
     def _final_soc_floor_within_window(self) -> ScenarioOptimizeRequest:
