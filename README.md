@@ -25,7 +25,7 @@ A production-structured portfolio of **10 modular Industrial Automation, NSW Ene
 | # | Project | API Prefix | Standards / Tech | Target Sydney / AU Fit | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **01** | [CSIP-AUS DER Telemetry & DOE Enforcer](./projects/01-csip-aus-doe-enforcer/) | `/api/v1/p01` | CSIP-AUS v1.2, IEEE 2030.5, LFDI, Emergency Backstop | Ausgrid, Endeavour Energy, Evergen, Origin | **Live** |
-| **02** | AEMO NSW1 5-Min Battery Arbitrage Optimizer | `/api/v1/p02` | AEMO 5MS, `NSW1` RRP, SciPy HiGHS LP | Amber Electric, Evergen, Fluence, Tesla AU | Planned |
+| **02** | [AEMO NSW1 5-Min Battery Arbitrage Optimizer](./projects/02-aemo-nsw1-battery-optimizer/) | `/api/v1/p02` | AEMO 5MS, `NSW1` RRP, SciPy HiGHS LP | Amber Electric, Evergen, Fluence, Tesla AU | **Live** |
 | **03** | SunSpec Modbus TCP Inverter & Edge Gateway | `/api/v1/p03` | SunSpec Models 101/103/124, Safety Interlock | Utilities, Solar/BESS OEMs, Data Centers | Planned |
 | **04** | IEC 62443 Purdue Model Zone & Conduit Lab | `/api/v1/p04` | ISA/IEC 62443-3-2, Levels 1–5, IDMZ | Transgrid, Ausgrid, Sydney Water, NEXTDC | Planned |
 | **05** | OT Physics-Based Telemetry Anomaly Detector | `/api/v1/p05` | Energy conservation residual, MITRE ATT&CK ICS | Utilities, VPP Operators, OT SOC | Planned |
