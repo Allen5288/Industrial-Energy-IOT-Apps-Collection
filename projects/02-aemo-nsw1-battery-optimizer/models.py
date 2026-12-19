@@ -140,3 +140,62 @@ class PriceScenario(BaseModel):
     prices_aud_per_mwh: list[float]
     min_price_aud_per_mwh: float
     max_price_aud_per_mwh: float
+
+
+class PriceScenarioSummary(BaseModel):
+    """Scenario listing entry: shape and price range, no price series.
+
+    ``GET /scenarios`` returns these so a caller can pick a profile
+    without downloading 288 prices per scenario; the full series is
+    one ``GET /scenarios/{name}`` away.
+    """
+
+    name: str
+    description: str
+    region: str = "NSW1"
+    interval_minutes: int = 5
+    interval_count: int
+    min_price_aud_per_mwh: float
+    max_price_aud_per_mwh: float
+
+
+class ScenarioOptimizeRequest(BaseModel):
+    """Optimise a bundled scenario by name instead of uploading prices.
+
+    Same battery/degradation/DOE knobs as ``OptimizeRequest``; the
+    price series and interval length come from the named scenario.
+    """
+
+    scenario: str = Field(default="normal_day", min_length=1, max_length=64)
+    battery: BatteryConfig = Field(default_factory=BatteryConfig)
+    degradation_cost_aud_per_kwh: float = Field(
+        default=0.05,
+        ge=0.0,
+        le=10.0,
+        description="Wear cost per kWh of charge+discharge throughput",
+    )
+    doe_export_limit_kw: float | None = Field(
+        default=None,
+        ge=0.0,
+        description=(
+            "Hard DNSP dynamic operating envelope export ceiling from "
+            "Project 01; caps discharge power when set"
+        ),
+    )
+    require_terminal_soc: bool = Field(
+        default=True,
+        description=(
+            "End the horizon at or above the starting SoC so profit is "
+            "not flattered by draining energy that was never paid for"
+        ),
+    )
+    min_final_soc_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def _final_soc_floor_within_window(self) -> ScenarioOptimizeRequest:
+        if (
+            self.min_final_soc_fraction is not None
+            and self.min_final_soc_fraction > self.battery.soc_max_fraction
+        ):
+            raise ValueError("min_final_soc_fraction exceeds the usable SoC window")
+        return self

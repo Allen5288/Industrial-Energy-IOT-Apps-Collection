@@ -38,14 +38,17 @@ PROJECT_CATALOG: list[dict[str, Any]] = [
             "Deterministic SciPy HiGHS linear optimization over 5-minute NSW1 spot prices, "
             "cycling degradation, and hard DNSP export ceiling constraints."
         ),
-        "status": "planned",
+        "status": "live",
         "prefix": "/api/v1/p02",
         "domain_tags": ["NSW Grid", "Optimization"],
         "standards": ["AEMO 5MS", "NEM NSW1", "HiGHS LP"],
         "sydney_employers": ["Amber Electric", "Evergen", "Fluence", "Tesla Energy AU"],
         "endpoints": [
+            "GET /api/v1/p02/status",
             "GET /api/v1/p02/scenarios",
+            "GET /api/v1/p02/scenarios/{name}",
             "POST /api/v1/p02/optimize",
+            "POST /api/v1/p02/optimize/scenario",
         ],
     },
     {

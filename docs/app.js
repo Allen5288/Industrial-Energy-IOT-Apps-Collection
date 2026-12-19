@@ -153,8 +153,8 @@ const SANDBOX_CATALOG = {
   service: "industrial-energy-iot-gateway",
   version: "0.1.0",
   total_projects: 10,
-  live_count: 2,
-  planned_count: 8,
+  live_count: 3,
+  planned_count: 7,
   cost_target_usd_month: 0.0,
   projects: [
     {
@@ -173,7 +173,7 @@ const SANDBOX_CATALOG = {
       number: "02",
       title: "AEMO NSW1 5-Minute Battery Arbitrage Optimizer",
       summary: "Deterministic SciPy HiGHS LP optimization over 5-minute NSW1 spot prices, cycle degradation, and DNSP export caps.",
-      status: "planned",
+      status: "live",
       prefix: "/api/v1/p02",
       domain_tags: ["NSW Grid", "Optimization"],
       standards: ["AEMO 5MS", "NEM NSW1", "HiGHS LP"],

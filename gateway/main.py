@@ -12,7 +12,12 @@ from gateway.loader import load_project_router
 from gateway.middleware import SecurityAndGuardrailMiddleware, SecurityHeadersMiddleware
 
 p01_router = load_project_router("p01", "01-csip-aus-doe-enforcer")
-ACTIVE_PROJECT_MODULES = ["01-csip-aus-doe-enforcer", "10-guarded-ai-ot-copilot"]
+p02_router = load_project_router("p02", "02-aemo-nsw1-battery-optimizer")
+ACTIVE_PROJECT_MODULES = [
+    "01-csip-aus-doe-enforcer",
+    "02-aemo-nsw1-battery-optimizer",
+    "10-guarded-ai-ot-copilot",
+]
 
 app = FastAPI(
     title="Industrial Energy & OT Apps Gateway",
@@ -38,6 +43,7 @@ app.add_middleware(
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(p01_router)
+app.include_router(p02_router)
 app.include_router(ai_router)
 
 
