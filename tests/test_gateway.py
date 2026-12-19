@@ -46,14 +46,15 @@ def test_health_ready_root_and_catalog() -> None:
         rz_body = rz.json()
         assert rz_body["status"] == "ready"
         assert "01-csip-aus-doe-enforcer" in rz_body["active_modules"]
+        assert "02-aemo-nsw1-battery-optimizer" in rz_body["active_modules"]
         assert "10-guarded-ai-ot-copilot" in rz_body["active_modules"]
 
         cat = client.get("/api/v1/catalog")
         assert cat.status_code == 200
         cat_body = cat.json()
         assert cat_body["total_projects"] == 10
-        assert cat_body["live_count"] == 2
-        assert cat_body["planned_count"] == 8
+        assert cat_body["live_count"] == 3
+        assert cat_body["planned_count"] == 7
         assert cat_body["cost_target_usd_month"] == 0.0
         ids = [p["id"] for p in cat_body["projects"]]
         assert ids == [f"p{i:02d}" for i in range(1, 11)]
@@ -169,6 +170,7 @@ def test_production_import_without_pytest() -> None:
         "sys.modules.pop('pytest', None)\n"
         "import gateway.main as gw\n"
         "assert '01-csip-aus-doe-enforcer' in gw.ACTIVE_PROJECT_MODULES\n"
+        "assert '02-aemo-nsw1-battery-optimizer' in gw.ACTIVE_PROJECT_MODULES\n"
         "assert '10-guarded-ai-ot-copilot' in gw.ACTIVE_PROJECT_MODULES\n"
     )
     res = subprocess.run(
