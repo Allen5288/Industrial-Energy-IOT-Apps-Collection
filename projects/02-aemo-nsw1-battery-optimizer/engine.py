@@ -249,6 +249,8 @@ def optimize_scenario(
     battery: BatteryConfig | None = None,
     degradation_cost_aud_per_kwh: float = 0.05,
     doe_export_limit_kw: float | None = None,
+    require_terminal_soc: bool = True,
+    min_final_soc_fraction: float | None = None,
 ) -> OptimizeResult:
     """Run a bundled scenario end to end (the Day 2 endpoint's core call)."""
     scenario = get_scenario(name)
@@ -259,5 +261,7 @@ def optimize_scenario(
             battery=battery or BatteryConfig(),
             degradation_cost_aud_per_kwh=degradation_cost_aud_per_kwh,
             doe_export_limit_kw=doe_export_limit_kw,
+            require_terminal_soc=require_terminal_soc,
+            min_final_soc_fraction=min_final_soc_fraction,
         )
     )

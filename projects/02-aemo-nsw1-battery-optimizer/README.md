@@ -1,6 +1,6 @@
 # Project 02 — AEMO NSW1 5-Minute Battery Arbitrage Optimizer
 
-> **API Prefix:** `/api/v1/p02` (Day 2) · **Standards:** AEMO NEM 5-Minute Settlement (5MS), `NSW1` Regional Reference Price · **Status:** Day 1 of 5 (2026-12-18) — LP formulation, bundled price datasets, unit tests; no endpoint yet
+> **API Prefix:** `/api/v1/p02` · **Standards:** AEMO NEM 5-Minute Settlement (5MS), `NSW1` Regional Reference Price · **Status:** Day 2 of 5 (2026-12-19) — LP + bundled datasets live on the shared gateway (`/scenarios`, `/optimize`)
 
 Computes the profit-maximising charge/discharge schedule for a
 battery trading against NSW1 spot prices, exactly, as a linear
@@ -84,16 +84,76 @@ intervals:
   the only signal.
 - Degradation is a flat $/kWh-throughput assumption, not a
   cycle-depth or calendar-ageing model.
-- No endpoint yet: Day 2 adds `GET /api/v1/p02/scenarios` and
-  `POST /api/v1/p02/optimize` on the shared gateway. Health
-  probing stays `GET /health`.
+- ~~No endpoint yet~~ — closed Day 2 (below). Health probing
+  stays `GET /health`.
 - Cost guardrails unchanged: this project makes no external calls;
   `LLM_PROVIDER=sample` and `AI_ALLOW_LIVE_CALLS=false` are
   untouched.
 
+## Day 2 — API router + gateway wiring (2026-12-19)
+
+`router.py` mounts the Day 1 LP on the shared gateway the same way
+Project 01 is wired: `gateway/loader.py` loads the numbered folder
+and `gateway/main.py` includes the router, so one scale-to-zero
+Cloud Run service serves both projects. The catalog
+(`/api/v1/catalog`, plus the `docs/` sandbox fallback) now lists
+Project 02 as live with its endpoints, and `/readyz` reports it in
+`active_modules`.
+
+| Endpoint | What it does |
+| :--- | :--- |
+| `GET /api/v1/p02/status` | Region, solver, bundled scenario names, endpoint list |
+| `GET /api/v1/p02/scenarios` | Bundled profiles summarised — shape + price range, no 288-price series |
+| `GET /api/v1/p02/scenarios/{name}` | One full 5-minute price series (`404` for an unknown name) |
+| `POST /api/v1/p02/optimize` | Optimise a caller-supplied price series; returns schedule + AUD breakdown |
+| `POST /api/v1/p02/optimize/scenario` | Optimise a bundled scenario by name (default `normal_day`), same battery/degradation/DOE knobs |
+
+Error semantics are deliberate: validation failures (empty series,
+price outside the sanity band, inconsistent SoC window) are `422`
+from the pydantic contracts; an unknown scenario name is `404`; a
+well-formed but infeasible request (e.g. an unreachable
+terminal-SoC floor) is `422` with the solver's reason — never a
+silently relaxed schedule. The DOE export ceiling stays a hard
+constraint in every interval, exactly as in the Day 1 engine.
+
+Example — spike day under a 2 kW DNSP envelope:
+
+```bash
+curl -X POST "$GATEWAY/api/v1/p02/optimize/scenario" \
+  -H 'Content-Type: application/json' \
+  -d '{"scenario": "evening_peak_spike", "doe_export_limit_kw": 2.0}'
+```
+
+### Files (Day 2)
+
+- `router.py` — the five endpoints above; thin HTTP layer over
+  `engine.py`, no optimisation logic of its own.
+- `models.py` — adds `PriceScenarioSummary` and
+  `ScenarioOptimizeRequest` contracts.
+- `engine.py` — `optimize_scenario()` now also forwards the
+  terminal-SoC options (backwards compatible).
+- `gateway/main.py`, `gateway/catalog.py`, `docs/app.js` — p02
+  router mounted, catalog/sandbox fallback marked live.
+- `tests/test_p02_router.py` — status/listing/detail, hand-checked
+  arbitrage through HTTP, scenario + DOE ceiling, 404/422 paths,
+  catalog/readyz/health wiring. `tests/test_gateway.py` counts
+  updated (3 live / 7 planned).
+
+### Honest limits (Day 2)
+
+- Still perfect foresight and spot-only revenue (Day 1 limits
+  unchanged); no live AEMO feed — prices are caller-supplied or
+  the bundled illustrative profiles.
+- No auth on the p02 endpoints: they are read/compute-only and
+  change no state, unlike Project 01's DOE publish. The gateway
+  middleware (body cap, rate limiter, security headers) still
+  applies, and a 288-interval request/response sits well inside it.
+- Cost guardrails unchanged: no external calls;
+  `LLM_PROVIDER=sample` and `AI_ALLOW_LIVE_CALLS=false` untouched.
+
 ## 5-Day Completion Plan
 - [x] **Day 1 (2026-12-18):** Linear program formulation (HiGHS) + bundled NSW1 sample datasets + unit tests
-- [ ] **Day 2:** `GET /api/v1/p02/scenarios` and `POST /api/v1/p02/optimize` endpoints on the gateway + catalog update
+- [x] **Day 2 (2026-12-19):** `GET /api/v1/p02/scenarios` and `POST /api/v1/p02/optimize` endpoints on the gateway + catalog update
 - [ ] **Day 3:** Edge-case tests (negative prices, infeasible DOE, zero- vs high-degradation) and fault handling
 - [ ] **Day 4:** Interactive price vs. SoC/dispatch chart in `docs/` with sandbox fallback
 - [ ] **Day 5:** Docs, benchmark notes, mark Project 02 complete in `PROGRESS.md`
