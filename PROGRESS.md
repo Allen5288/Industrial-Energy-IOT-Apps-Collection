@@ -24,12 +24,12 @@ This file is maintained for daily commits alongside [`PROJECT_BLUEPRINT.md`](./P
 
 ## Phase B: Daily Commit Cadence (5 Days per Project)
 
-**Active Next Step:** **Project 02 — Day 4** (Project 02 Day 3 security/fault hardening shipped 2026-12-20 — simultaneous charge/discharge netting at zero degradation + negative prices, DOE ceiling cannot be raised by request, strict request contracts, infeasible `422` vs solver-fault `503`; next interactive price vs. SoC/dispatch chart in `docs/` with sandbox fallback).
+**Active Next Step:** **Project 02 — Day 5** (Project 02 Day 4 UI + sandbox shipped 2026-12-21 — interactive NSW1 price vs. SoC/dispatch chart and schedule table in `docs/`, preset scenarios + custom price series with client-side contract validation, live `/api/v1/p02/optimize` calls with 422/503 shown as-is, greedy Browser Sandbox fallback; next Day 5 docs/benchmarks and mark Project 02 complete).
 
 | Project | Folder | Day 1 (Physics/Rules) | Day 2 (API Router) | Day 3 (Security/Faults) | Day 4 (UI + Sandbox) | Day 5 (Docs/Close) | Status |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **01** | `01-csip-aus-doe-enforcer` | `[x]` (Stub) | `[x]` (`/doe/publish`) | `[x]` (Fault injection) | `[x]` (Slider + visualizer) | `[x]` (Docs + compliance) | Complete |
-| **02** | `02-aemo-nsw1-battery-optimizer` | `[x]` (LP + datasets) | `[x]` (`/scenarios` + `/optimize`) | `[x]` (Fault injection) | `[ ]` | `[ ]` | In progress |
+| **02** | `02-aemo-nsw1-battery-optimizer` | `[x]` (LP + datasets) | `[x]` (`/scenarios` + `/optimize`) | `[x]` (Fault injection) | `[x]` (Chart + sandbox) | `[ ]` | In progress |
 | **03** | `03-sunspec-modbus-edge-gateway` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
 | **04** | `04-iec62443-purdue-firewall-lab` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
 | **05** | `05-ot-physics-anomaly-detector` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
