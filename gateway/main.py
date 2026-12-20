@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+import math
+
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from gateway.ai.router import router as ai_router
 from gateway.catalog import get_catalog_payload
@@ -41,6 +46,33 @@ app.add_middleware(
     expose_headers=["X-Request-Id", "Retry-After", "X-AI-Provider", "X-AI-Cost-USD"],
 )
 app.add_middleware(SecurityHeadersMiddleware)
+
+
+def _json_safe(value):
+    """Replace non-finite floats so an error body can always be encoded.
+
+    The default validation handler echoes the offending input; a raw
+    NaN/Infinity in the request body then crashes JSON encoding and a
+    client error becomes a 500. Faults must stay faults: 422, always.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(
+    request: Request, exc: RequestValidationError
+):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": _json_safe(jsonable_encoder(exc.errors()))},
+    )
+
 
 app.include_router(p01_router)
 app.include_router(p02_router)

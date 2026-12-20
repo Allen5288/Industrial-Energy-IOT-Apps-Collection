@@ -1,4 +1,4 @@
-"""Deterministic AEMO NSW1 battery arbitrage optimiser (Day 1: LP + datasets).
+"""Deterministic AEMO NSW1 battery arbitrage optimiser (Day 1 LP, Day 3 faults).
 
 The dispatch problem is a linear program, solved exactly with the
 HiGHS solver via ``scipy.optimize.linprog``:
@@ -14,11 +14,18 @@ HiGHS solver via ``scipy.optimize.linprog``:
   optional terminal-SoC floor.
 
 There is no binary charge/discharge selector (that would make it a
-MILP). It is not needed here: with efficiency below 100% and a
-non-negative degradation cost, charging and discharging in the same
-interval only burns energy and wear budget, so an optimal LP
-solution never does it except in degenerate zero-price corners
-where either choice earns the same.
+MILP). With a positive degradation cost, simultaneous charge and
+discharge only burns energy and wear budget, so an optimal LP
+solution never does it. Day 3 closes the degenerate corner the LP
+alone does not: at zero degradation and a negative price, cycling
+charge-into-discharge in one interval *earns* money on paper (the
+battery is paid more to absorb energy than it pays to dump the
+loss-adjusted remainder), which no single inverter can physically
+do. ``_net_simultaneous_dispatch`` cancels that cycle out of every
+interval while preserving the SoC trajectory exactly, and
+``_verify_schedule`` re-checks every physical limit before a result
+is returned, so a solver fault can never surface as a relaxed or
+impossible schedule.
 """
 
 from __future__ import annotations
@@ -33,6 +40,121 @@ from .models import (
     OptimizeResult,
     PriceScenario,
 )
+
+
+class InfeasibleDispatchError(ValueError):
+    """Well-formed request, no schedule satisfies every constraint.
+
+    A ``ValueError`` subclass so existing callers keep working; the
+    router maps it to 422. Constraints are never relaxed to make an
+    infeasible request fit.
+    """
+
+
+class SolverFaultError(RuntimeError):
+    """The solver failed for a reason that is not the caller's fault.
+
+    Numerical failure, an unexpected unbounded result (every variable
+    here is bounded, so unbounded means something is wrong), or a
+    returned schedule that fails post-solve verification. The router
+    maps it to 503: retrying later may work, and no schedule — valid
+    or otherwise — is returned.
+    """
+
+
+# Tolerances for post-solve verification. HiGHS solves this LP to far
+# better than 1e-6; anything outside these bands is a real fault,
+# not solver noise.
+_VERIFY_TOL_KW = 1e-6
+_VERIFY_TOL_KWH = 1e-6
+
+
+def _net_simultaneous_dispatch(
+    charge_kw: np.ndarray,
+    discharge_kw: np.ndarray,
+    charge_efficiency: float,
+    discharge_efficiency: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Cancel simultaneous charge+discharge, preserving SoC exactly.
+
+    Removing ``x`` kW of charge and ``y`` kW of discharge from one
+    interval leaves the SoC step unchanged when
+    ``eta_c * x == y / eta_d``, i.e. ``y == eta_c * eta_d * x``.
+    Choosing ``x = min(charge, discharge / (eta_c * eta_d))`` zeroes
+    at least one side of every interval, so the returned schedule is
+    one a single inverter can actually execute, with the identical
+    SoC trajectory the solver produced. Money totals are recomputed
+    from the netted schedule by the caller, so the AUD breakdown
+    always matches the dispatch that is reported.
+    """
+    round_trip = charge_efficiency * discharge_efficiency
+    cancel_charge = np.minimum(charge_kw, discharge_kw / round_trip)
+    netted_charge = charge_kw - cancel_charge
+    netted_discharge = discharge_kw - round_trip * cancel_charge
+    # Floating-point residue at the zeroed side is not dispatch.
+    netted_charge[netted_charge < 1e-9] = 0.0
+    netted_discharge[netted_discharge < 1e-9] = 0.0
+    return netted_charge, netted_discharge
+
+
+def _verify_schedule(
+    *,
+    charge_kw: np.ndarray,
+    discharge_kw: np.ndarray,
+    soc_kwh: np.ndarray,
+    initial_soc_kwh: float,
+    soc_min_kwh: float,
+    soc_max_kwh: float,
+    max_charge_kw: float,
+    discharge_cap_kw: float,
+    terminal_floor_kwh: float,
+    charge_efficiency: float,
+    discharge_efficiency: float,
+    dt_hours: float,
+) -> None:
+    """Re-check every physical limit on the solver's answer.
+
+    Defence in depth: the LP constraints already encode all of
+    these, but a schedule is only returned once it has been proven
+    against them independently. Any violation is a solver fault
+    (503), never a silently clipped or relaxed schedule.
+    """
+    for name, values in (
+        ("charge_kw", charge_kw),
+        ("discharge_kw", discharge_kw),
+        ("soc_kwh", soc_kwh),
+    ):
+        if not np.all(np.isfinite(values)):
+            raise SolverFaultError(f"Solver returned non-finite {name} values.")
+    if charge_kw.min() < -_VERIFY_TOL_KW or (
+        charge_kw.max() > max_charge_kw + _VERIFY_TOL_KW
+    ):
+        raise SolverFaultError("Solver schedule breaches the charge power limit.")
+    if discharge_kw.min() < -_VERIFY_TOL_KW or (
+        discharge_kw.max() > discharge_cap_kw + _VERIFY_TOL_KW
+    ):
+        raise SolverFaultError(
+            "Solver schedule breaches the discharge/DOE export ceiling."
+        )
+    if soc_kwh.min() < soc_min_kwh - _VERIFY_TOL_KWH or (
+        soc_kwh.max() > soc_max_kwh + _VERIFY_TOL_KWH
+    ):
+        raise SolverFaultError("Solver schedule breaches the usable SoC window.")
+    if float(soc_kwh[-1]) < terminal_floor_kwh - _VERIFY_TOL_KWH:
+        raise SolverFaultError("Solver schedule breaches the terminal SoC floor.")
+    if float(np.minimum(charge_kw, discharge_kw).max()) > _VERIFY_TOL_KW:
+        raise SolverFaultError(
+            "Solver schedule charges and discharges in the same interval."
+        )
+    previous_soc = np.concatenate(([initial_soc_kwh], soc_kwh[:-1]))
+    expected_soc = (
+        previous_soc
+        + charge_efficiency * dt_hours * charge_kw
+        - dt_hours / discharge_efficiency * discharge_kw
+    )
+    if float(np.abs(soc_kwh - expected_soc).max()) > 1e-5:
+        raise SolverFaultError("Solver schedule breaks SoC energy conservation.")
+
 
 # Half-hourly NSW1 reference prices (AUD/MWh) for a normal day:
 # soft overnight, a morning shoulder, the midday solar dip, then the
@@ -115,7 +237,13 @@ def get_scenario(name: str) -> PriceScenario:
 
 
 def optimize(request: OptimizeRequest) -> OptimizeResult:
-    """Solve the dispatch LP exactly; raise ValueError if infeasible."""
+    """Solve the dispatch LP exactly.
+
+    Raises ``InfeasibleDispatchError`` (a ``ValueError``) when no
+    schedule satisfies every constraint, and ``SolverFaultError``
+    when the solver itself fails or its answer fails verification.
+    Neither path returns a relaxed schedule.
+    """
     battery = request.battery
     prices = np.asarray(request.prices_aud_per_mwh, dtype=float)
     count = len(prices)
@@ -129,7 +257,12 @@ def optimize(request: OptimizeRequest) -> OptimizeResult:
     discharge_cap_kw = battery.max_discharge_kw
     if request.doe_export_limit_kw is not None:
         # The DOE is a hard ceiling from the DNSP, not a preference:
-        # the optimiser may plan under it, never through it.
+        # the optimiser may plan under it, never through it. The
+        # min() also means a request can never *raise* export above
+        # the battery's own discharge rating by quoting a DOE larger
+        # than the hardware — the rating still binds. (The ceiling
+        # in a request is the caller's stated envelope; the
+        # authoritative published envelope lives in Project 01.)
         discharge_cap_kw = min(discharge_cap_kw, request.doe_export_limit_kw)
 
     # Variable layout: [charge_kw (n), discharge_kw (n), soc_kwh (n)].
@@ -192,9 +325,18 @@ def optimize(request: OptimizeRequest) -> OptimizeResult:
         method="highs",
     )
     if not result.success:
-        raise ValueError(
-            f"No feasible dispatch schedule ({result.message}). Check the "
-            "terminal SoC floor against charge power and horizon length."
+        # scipy/HiGHS status 2 is a proven infeasible problem: the
+        # caller's constraints cannot all hold, so say so (422) and
+        # relax nothing. Any other failure (iteration limit,
+        # numerical trouble, unbounded despite bounded variables) is
+        # a solver fault (503), not a verdict on the request.
+        if result.status == 2:
+            raise InfeasibleDispatchError(
+                f"No feasible dispatch schedule ({result.message}). Check the "
+                "terminal SoC floor against charge power and horizon length."
+            )
+        raise SolverFaultError(
+            f"Dispatch solver failed (status {result.status}: {result.message})."
         )
 
     charge_kw = np.maximum(result.x[:count], 0.0)
@@ -203,6 +345,36 @@ def optimize(request: OptimizeRequest) -> OptimizeResult:
     # Solver noise below a microwatt-scale threshold is not dispatch.
     charge_kw[charge_kw < 1e-9] = 0.0
     discharge_kw[discharge_kw < 1e-9] = 0.0
+
+    # Day 3: cancel any simultaneous charge/discharge cycle (the
+    # zero-degradation negative-price corner) without moving the
+    # SoC trajectory, then prove the schedule against every limit
+    # before it leaves the engine.
+    charge_kw, discharge_kw = _net_simultaneous_dispatch(
+        charge_kw,
+        discharge_kw,
+        battery.charge_efficiency,
+        battery.discharge_efficiency,
+    )
+    _verify_schedule(
+        charge_kw=charge_kw,
+        discharge_kw=discharge_kw,
+        soc_kwh=soc_kwh,
+        initial_soc_kwh=initial_soc_kwh,
+        soc_min_kwh=soc_min_kwh,
+        soc_max_kwh=soc_max_kwh,
+        max_charge_kw=battery.max_charge_kw,
+        discharge_cap_kw=discharge_cap_kw,
+        terminal_floor_kwh=terminal_floor_kwh,
+        charge_efficiency=battery.charge_efficiency,
+        discharge_efficiency=battery.discharge_efficiency,
+        dt_hours=dt_hours,
+    )
+    # Verified within tolerance; clip solver-noise excursions so the
+    # reported values sit exactly inside the physical limits.
+    charge_kw = np.clip(charge_kw, 0.0, battery.max_charge_kw)
+    discharge_kw = np.clip(discharge_kw, 0.0, discharge_cap_kw)
+    soc_kwh = np.clip(soc_kwh, soc_min_kwh, soc_max_kwh)
 
     charged_kwh = float(charge_kw.sum() * dt_hours)
     discharged_kwh = float(discharge_kw.sum() * dt_hours)

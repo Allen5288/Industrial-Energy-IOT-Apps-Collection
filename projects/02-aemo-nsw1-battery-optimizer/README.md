@@ -1,6 +1,6 @@
 # Project 02 — AEMO NSW1 5-Minute Battery Arbitrage Optimizer
 
-> **API Prefix:** `/api/v1/p02` · **Standards:** AEMO NEM 5-Minute Settlement (5MS), `NSW1` Regional Reference Price · **Status:** Day 2 of 5 (2026-12-19) — LP + bundled datasets live on the shared gateway (`/scenarios`, `/optimize`)
+> **API Prefix:** `/api/v1/p02` · **Standards:** AEMO NEM 5-Minute Settlement (5MS), `NSW1` Regional Reference Price · **Status:** Day 3 of 5 (2026-12-20) — LP + router live on the shared gateway, fault/edge hardening in place
 
 Computes the profit-maximising charge/discharge schedule for a
 battery trading against NSW1 spot prices, exactly, as a linear
@@ -148,12 +148,96 @@ curl -X POST "$GATEWAY/api/v1/p02/optimize/scenario" \
   change no state, unlike Project 01's DOE publish. The gateway
   middleware (body cap, rate limiter, security headers) still
   applies, and a 288-interval request/response sits well inside it.
+  Day 3 makes this explicit in `/status` (below).
 - Cost guardrails unchanged: no external calls;
   `LLM_PROVIDER=sample` and `AI_ALLOW_LIVE_CALLS=false` untouched.
+
+## Day 3 — Security & fault hardening (2026-12-20)
+
+Edge cases are treated as faults to contain, never constraints to
+relax. The headline find: at **zero degradation cost and a negative
+price**, the raw LP optimum charges and discharges in the same
+interval, burning the round-trip loss because the battery is paid
+more to absorb energy than it pays to dump the loss-adjusted
+remainder. No single inverter can do that, so the engine now nets
+the simultaneous cycle out of every interval
+(`_net_simultaneous_dispatch`): cancelling `x` kW of charge and
+`eta_c * eta_d * x` kW of discharge leaves the SoC trajectory
+exactly unchanged and zeroes at least one side, and the AUD totals
+are recomputed from the netted, physically executable schedule.
+
+Hardening added, each with a fault-injection test in
+`tests/test_p02_fault_injection.py`:
+
+| Fault / edge case | Behaviour |
+| :--- | :--- |
+| Zero degradation + negative price | No simultaneous charge/discharge; a full battery that must end full idles instead of cycling in place for paper profit |
+| DOE ceiling `0` kW (emergency backstop) | Zero discharge, idle schedule — not an error, never export through the ceiling |
+| DOE quoted above the battery rating | Discharge still capped at the hardware rating; a request cannot raise export. Absurd/negative ceilings are `422` |
+| Misspelled or unknown request fields (e.g. `doe_export_limit` without `_kw`) | Rejected `422` (`extra="forbid"` on the request contracts) instead of silently dropped — a mistyped ceiling can never optimise uncapped |
+| `NaN` / `inf` prices, battery values, DOE, degradation | Rejected before the solver (`allow_inf_nan=False` + the price sanity band) |
+| Price at the sanity-band edges (−$1,000 / $20,000 per MWh) | Accepted as legitimate signals; just outside is `422`. Horizon capped at 288 intervals |
+| Zero charge/discharge power | Idle schedule; an unreachable terminal-SoC floor is proven infeasible (`422`), never relaxed |
+| High degradation ($10/kWh cap) vs $15,000/MWh spike | Correctly sits the trade out — wear over charge+discharge throughput exceeds the spike revenue |
+| Extreme efficiency (50% each way) | Schedule still conserves energy interval by interval under a DOE cap |
+| Solver failure (numerical/unbounded) or a schedule failing post-solve verification | `503` with no schedule attached, distinct from caller infeasibility (`422`) |
+
+Two structural changes sit behind the table:
+
+- **Post-solve verification** (`_verify_schedule`): every result is
+  re-checked against charge/discharge/DOE caps, the SoC window,
+  the terminal floor, one-direction-at-a-time, finiteness, and SoC
+  energy conservation before it is returned. A violation is a
+  solver fault (`503`), never a clipped or relaxed schedule.
+- **Fault semantics consistent with Project 01:** validation and
+  infeasibility are `422` and change nothing; unknown scenario
+  names (including path-like strings — names are lookup keys,
+  never file paths) are `404`. Project 02 is compute-only and
+  publishes no envelope, so unlike Project 01's gated
+  `POST /doe/publish` there is no control-plane action to protect
+  with an API key; `GET /status` now states `state_changing:
+  false` and `auth_required: false` explicitly rather than leaving
+  it silent.
+
+### Files (Day 3)
+
+- `engine.py` — `InfeasibleDispatchError` (still a `ValueError`)
+  vs `SolverFaultError`, simultaneous-cycle netting, post-solve
+  verification, solver-status mapping (proven infeasible `422`,
+  any other solver failure `503`).
+- `models.py` — `extra="forbid"` and finite-number guards on
+  `BatteryConfig`, `OptimizeRequest`, `ScenarioOptimizeRequest`;
+  DOE ceiling bounded.
+- `router.py` — shared fault-to-HTTP mapping, `/status` disclosure
+  fields.
+- `tests/test_p02_fault_injection.py` — the fault table above as
+  executable tests, including direct verification/netting unit
+  tests and the `422`-vs-`503` split.
+
+### Honest limits (Day 3)
+
+- The DOE ceiling in a request is the caller's stated envelope.
+  The engine enforces it as a hard cap and a request cannot raise
+  export above the battery rating, but a caller can also omit it —
+  the authoritative published envelope is Project 01's
+  `POST /doe/publish`, and wiring p02 to read the active p01
+  envelope server-side is future integration work, not claimed
+  here.
+- Netting removes the impossible simultaneous cycle while
+  preserving the solver's SoC trajectory; it does not re-solve a
+  MILP with a binary charge/discharge selector, so in contrived
+  zero-degradation corners the netted schedule can in principle
+  sit below a MILP optimum. It is always physically executable
+  and its accounting always matches the reported dispatch.
+- Perfect foresight and spot-only revenue limits from Day 1 are
+  unchanged.
+- Cost guardrails unchanged: no external calls;
+  `LLM_PROVIDER=sample` and `AI_ALLOW_LIVE_CALLS=false` untouched,
+  no cost-cap changes. Health probing stays `GET /health`.
 
 ## 5-Day Completion Plan
 - [x] **Day 1 (2026-12-18):** Linear program formulation (HiGHS) + bundled NSW1 sample datasets + unit tests
 - [x] **Day 2 (2026-12-19):** `GET /api/v1/p02/scenarios` and `POST /api/v1/p02/optimize` endpoints on the gateway + catalog update
-- [ ] **Day 3:** Edge-case tests (negative prices, infeasible DOE, zero- vs high-degradation) and fault handling
+- [x] **Day 3 (2026-12-20):** Edge-case tests (negative prices, infeasible DOE, zero- vs high-degradation) and fault handling
 - [ ] **Day 4:** Interactive price vs. SoC/dispatch chart in `docs/` with sandbox fallback
 - [ ] **Day 5:** Docs, benchmark notes, mark Project 02 complete in `PROGRESS.md`
