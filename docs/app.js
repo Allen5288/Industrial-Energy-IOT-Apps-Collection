@@ -516,6 +516,615 @@ function sandboxEvaluateP01(payload) {
   return { ok: true, status: 200, data: result };
 }
 
+/* ===== Project 02: NSW1 battery optimiser UI + sandbox =====
+   Day 4. Live mode calls only the existing compute-only endpoints
+   (POST /api/v1/p02/optimize and /optimize/scenario); no gateway
+   behaviour changes. Browser Sandbox mirrors the bundled scenario
+   shapes and the request contracts from models.py, then dispatches
+   with a deterministic greedy pair-matching heuristic: it respects
+   every physical limit (power, SoC window, DOE ceiling, terminal
+   floor, one direction at a time) but is not the exact HiGHS LP,
+   so sandbox profit can sit below the live optimum. That gap is
+   stated in the panel rather than hidden. */
+/* p02-pure:start */
+const P02_NORMAL_HALF_HOURLY = [
+  95, 92, 90, 88, 86, 85, 84, 85, 88, 95, 110, 135,
+  165, 185, 190, 175, 150, 120, 95, 75, 60, 50, 45, 42,
+  40, 42, 48, 58, 75, 98, 130, 175, 235, 310, 390, 460,
+  520, 480, 390, 300, 225, 175, 145, 125, 112, 104, 99, 96
+];
+const P02_SCENARIO_NAMES = ["normal_day", "evening_peak_spike", "negative_midday"];
+
+function p02ScenarioPrices(name) {
+  if (!P02_SCENARIO_NAMES.includes(name)) return null;
+  const halfHourly = [...P02_NORMAL_HALF_HOURLY];
+  if (name === "evening_peak_spike") {
+    halfHourly[35] = 2500;
+    halfHourly[36] = 15000;
+    halfHourly[37] = 15000;
+    halfHourly[38] = 3000;
+  } else if (name === "negative_midday") {
+    for (let i = 20; i < 28; i += 1) halfHourly[i] = -45;
+  }
+  const prices = [];
+  for (const price of halfHourly) {
+    for (let i = 0; i < 6; i += 1) prices.push(price);
+  }
+  return prices;
+}
+
+function parseP02Prices(text) {
+  const tokens = String(text || "").split(/[\s,;]+/).filter(Boolean);
+  const prices = [];
+  const errors = [];
+  for (const token of tokens) {
+    const value = Number(token);
+    if (!Number.isFinite(value)) {
+      errors.push(`"${token}" is not a number (prices are AUD/MWh, comma or space separated).`);
+    } else {
+      prices.push(value);
+    }
+  }
+  return { prices, errors };
+}
+
+/* Client-side mirror of the models.py contracts, so the common
+   mistakes are caught before a request is sent. The server stays
+   authoritative: its 422/503 responses are shown as-is. */
+function validateP02Inputs(v) {
+  const errors = [];
+  const check = (value, label, min, max, exclusiveMin) => {
+    if (!Number.isFinite(value)) {
+      errors.push(`${label} must be a number.`);
+    } else if (exclusiveMin ? value <= min : value < min) {
+      errors.push(`${label} must be ${exclusiveMin ? "above" : "at least"} ${min}.`);
+    } else if (value > max) {
+      errors.push(`${label} must be at most ${max}.`);
+    }
+  };
+  const b = v.battery;
+  check(b.capacity_kwh, "Capacity (kWh)", 0, 100000, true);
+  check(b.max_charge_kw, "Max charge (kW)", 0, 100000, false);
+  check(b.max_discharge_kw, "Max discharge (kW)", 0, 100000, false);
+  check(b.soc_min_fraction, "SoC min fraction", 0, 1, false);
+  check(b.soc_max_fraction, "SoC max fraction", 0, 1, false);
+  check(b.initial_soc_fraction, "Initial SoC fraction", 0, 1, false);
+  check(b.charge_efficiency, "Charge efficiency", 0, 1, true);
+  check(b.discharge_efficiency, "Discharge efficiency", 0, 1, true);
+  if (Number.isFinite(b.soc_min_fraction) && Number.isFinite(b.soc_max_fraction)
+      && b.soc_min_fraction >= b.soc_max_fraction) {
+    errors.push("SoC min must be below SoC max (the usable window cannot be empty).");
+  }
+  if (Number.isFinite(b.initial_soc_fraction)
+      && (b.initial_soc_fraction < b.soc_min_fraction
+        || b.initial_soc_fraction > b.soc_max_fraction)) {
+    errors.push("Initial SoC must sit inside the usable SoC window.");
+  }
+  check(v.degradation_cost_aud_per_kwh, "Degradation ($/kWh)", 0, 10, false);
+  if (v.doe_export_limit_kw !== null) {
+    check(v.doe_export_limit_kw, "DOE export limit (kW)", 0, 100000, false);
+  }
+  if (v.min_final_soc_fraction !== null) {
+    check(v.min_final_soc_fraction, "Min final SoC fraction", 0, 1, false);
+    if (Number.isFinite(v.min_final_soc_fraction)
+        && v.min_final_soc_fraction > b.soc_max_fraction) {
+      errors.push("Min final SoC exceeds the usable SoC window.");
+    }
+  }
+  if (v.source === "scenario") {
+    if (!P02_SCENARIO_NAMES.includes(v.scenario)) {
+      errors.push(`Unknown scenario "${v.scenario}"; expected one of: ${P02_SCENARIO_NAMES.join(", ")}.`);
+    }
+  } else {
+    if (!Number.isInteger(v.interval_minutes) || v.interval_minutes < 1 || v.interval_minutes > 60) {
+      errors.push("Interval minutes must be a whole number between 1 and 60.");
+    }
+    if (v.prices.length < 1 || v.prices.length > 288) {
+      errors.push("Custom prices need between 1 and 288 values (one per interval).");
+    }
+    if (v.prices.some((p) => !Number.isFinite(p) || p < -1000 || p > 20000)) {
+      errors.push("Every price must sit between -1000 and 20000 AUD/MWh.");
+    }
+  }
+  return errors;
+}
+
+function sandboxOptimizeP02(req) {
+  const b = req.battery;
+  const prices = req.prices_aud_per_mwh;
+  const n = prices.length;
+  const dt = req.interval_minutes / 60;
+  const etaC = b.charge_efficiency;
+  const etaD = b.discharge_efficiency;
+  const deg = req.degradation_cost_aud_per_kwh;
+  const socMin = b.soc_min_fraction * b.capacity_kwh;
+  const socMax = b.soc_max_fraction * b.capacity_kwh;
+  const initialSoc = b.initial_soc_fraction * b.capacity_kwh;
+  const dischargeCap = req.doe_export_limit_kw === null || req.doe_export_limit_kw === undefined
+    ? b.max_discharge_kw
+    : Math.min(b.max_discharge_kw, req.doe_export_limit_kw);
+  let floorKwh = socMin;
+  if (req.require_terminal_soc) floorKwh = Math.max(floorKwh, initialSoc);
+  if (req.min_final_soc_fraction !== null && req.min_final_soc_fraction !== undefined) {
+    floorKwh = Math.max(floorKwh, req.min_final_soc_fraction * b.capacity_kwh);
+  }
+  const charge = new Array(n).fill(0);
+  const discharge = new Array(n).fill(0);
+  const soc = new Array(n).fill(initialSoc);
+  const rangeMin = (from, to, fn) => {
+    let best = Infinity;
+    for (let k = from; k <= to; k += 1) best = Math.min(best, fn(k));
+    return best;
+  };
+
+  /* A terminal floor above the starting SoC must be charged for,
+     cheapest intervals first, even at a loss: constraints are
+     never relaxed to make an infeasible request fit. */
+  if (floorKwh > initialSoc + 1e-12) {
+    const cheapest = prices.map((p, i) => [p, i]).sort((a, c) => a[0] - c[0] || a[1] - c[1]);
+    for (const [, i] of cheapest) {
+      if (soc[n - 1] >= floorKwh - 1e-12) break;
+      const s = Math.min(
+        (b.max_charge_kw - charge[i]) * etaC * dt,
+        rangeMin(i, n - 1, (k) => socMax - soc[k]),
+        floorKwh - soc[n - 1]
+      );
+      if (s <= 1e-12) continue;
+      charge[i] += s / (etaC * dt);
+      for (let k = i; k < n; k += 1) soc[k] += s;
+    }
+    if (soc[n - 1] < floorKwh - 1e-9) {
+      const err = new Error(
+        "Terminal SoC floor is unreachable: charge power and the usable SoC window "
+        + "cannot lift the battery to the required final SoC in this horizon."
+      );
+      err.status = 422;
+      throw err;
+    }
+  }
+
+  /* Candidate trades, ranked by profit per kWh of stored-energy
+     swing. A pair moves s kWh into the battery at one interval
+     and etaD*s kWh back out at another; unpaired trades drain
+     starting energy (down to the terminal floor) or charge-and-
+     hold when paid enough at negative prices. */
+  const candidates = [];
+  for (let i = 0; i < n; i += 1) {
+    const drainProfit = (etaD * prices[i]) / 1000 - deg * etaD;
+    if (drainProfit > 1e-12) candidates.push({ kind: "drain", i, j: i, profit: drainProfit });
+    const holdProfit = -prices[i] / (etaC * 1000) - deg / etaC;
+    if (holdProfit > 1e-12) candidates.push({ kind: "hold", i, j: i, profit: holdProfit });
+    for (let j = i + 1; j < n; j += 1) {
+      const pairProfit = (etaD * prices[j] - prices[i] / etaC) / 1000
+        - deg * (1 / etaC + etaD);
+      if (pairProfit > 1e-12) candidates.push({ kind: "pair", i, j, profit: pairProfit });
+      const rechargeProfit = (etaD * prices[i] - prices[j] / etaC) / 1000
+        - deg * (1 / etaC + etaD);
+      if (rechargeProfit > 1e-12) {
+        candidates.push({ kind: "recharge", i, j, profit: rechargeProfit });
+      }
+    }
+  }
+  candidates.sort((a, c) => c.profit - a.profit || a.i - c.i || a.j - c.j);
+
+  for (const cand of candidates) {
+    const { i, j } = cand;
+    let s;
+    if (cand.kind === "pair") {
+      s = Math.min(
+        (b.max_charge_kw - charge[i]) * etaC * dt,
+        ((dischargeCap - discharge[j]) * dt) / etaD,
+        rangeMin(i, j - 1, (k) => socMax - soc[k])
+      );
+      if (s <= 1e-12) continue;
+      charge[i] += s / (etaC * dt);
+      discharge[j] += (etaD * s) / dt;
+      for (let k = i; k < j; k += 1) soc[k] += s;
+    } else if (cand.kind === "recharge") {
+      s = Math.min(
+        ((dischargeCap - discharge[i]) * dt) / etaD,
+        (b.max_charge_kw - charge[j]) * etaC * dt,
+        rangeMin(i, j - 1, (k) => soc[k] - socMin)
+      );
+      if (s <= 1e-12) continue;
+      discharge[i] += (etaD * s) / dt;
+      charge[j] += s / (etaC * dt);
+      for (let k = i; k < j; k += 1) soc[k] -= s;
+    } else if (cand.kind === "drain") {
+      s = Math.min(
+        ((dischargeCap - discharge[i]) * dt) / etaD,
+        rangeMin(i, n - 1, (k) => soc[k] - floorKwh)
+      );
+      if (s <= 1e-12) continue;
+      discharge[i] += (etaD * s) / dt;
+      for (let k = i; k < n; k += 1) soc[k] -= s;
+    } else {
+      s = Math.min(
+        (b.max_charge_kw - charge[i]) * etaC * dt,
+        rangeMin(i, n - 1, (k) => socMax - soc[k])
+      );
+      if (s <= 1e-12) continue;
+      charge[i] += s / (etaC * dt);
+      for (let k = i; k < n; k += 1) soc[k] += s;
+    }
+  }
+
+  /* Different trades can land charge and discharge in the same
+     interval; net the cycle out exactly as the Day 3 engine does
+     so the schedule is one a single inverter can execute. */
+  const roundTrip = etaC * etaD;
+  for (let t = 0; t < n; t += 1) {
+    const cancel = Math.min(charge[t], discharge[t] / roundTrip);
+    charge[t] -= cancel;
+    discharge[t] -= roundTrip * cancel;
+    if (charge[t] < 1e-9) charge[t] = 0;
+    if (discharge[t] < 1e-9) discharge[t] = 0;
+  }
+
+  const schedule = [];
+  let socPrev = initialSoc;
+  let chargedKwh = 0;
+  let dischargedKwh = 0;
+  let revenue = 0;
+  let cost = 0;
+  for (let t = 0; t < n; t += 1) {
+    const socEnd = socPrev + etaC * dt * charge[t] - (dt / etaD) * discharge[t];
+    chargedKwh += charge[t] * dt;
+    dischargedKwh += discharge[t] * dt;
+    revenue += (discharge[t] * dt * prices[t]) / 1000;
+    cost += (charge[t] * dt * prices[t]) / 1000;
+    schedule.push({
+      index: t,
+      start_minute: t * req.interval_minutes,
+      price_aud_per_mwh: prices[t],
+      charge_kw: charge[t],
+      discharge_kw: discharge[t],
+      soc_kwh_end: socEnd
+    });
+    socPrev = socEnd;
+  }
+  const throughput = chargedKwh + dischargedKwh;
+  const degradationCost = deg * throughput;
+  return {
+    region: "NSW1",
+    interval_minutes: req.interval_minutes,
+    interval_count: n,
+    schedule,
+    charged_kwh: chargedKwh,
+    discharged_kwh: dischargedKwh,
+    throughput_kwh: throughput,
+    equivalent_full_cycles: throughput / (2 * b.capacity_kwh),
+    energy_revenue_aud: revenue,
+    energy_cost_aud: cost,
+    degradation_cost_aud: degradationCost,
+    net_profit_aud: revenue - cost - degradationCost,
+    initial_soc_kwh: initialSoc,
+    final_soc_kwh: socPrev,
+    doe_export_limit_kw: req.doe_export_limit_kw === undefined ? null : req.doe_export_limit_kw,
+    solver: "Browser Sandbox greedy dispatch (live gateway: HiGHS LP)",
+    solver_status: "sandbox_greedy"
+  };
+}
+
+function aggregateP02Buckets(result, bucketMinutes) {
+  const dt = result.interval_minutes / 60;
+  const buckets = new Map();
+  for (const row of result.schedule) {
+    const start = Math.floor(row.start_minute / bucketMinutes) * bucketMinutes;
+    if (!buckets.has(start)) {
+      buckets.set(start, {
+        start_minute: start, price_sum: 0, count: 0,
+        charged_kwh: 0, discharged_kwh: 0, soc_kwh_end: row.soc_kwh_end
+      });
+    }
+    const bucket = buckets.get(start);
+    bucket.price_sum += row.price_aud_per_mwh;
+    bucket.count += 1;
+    bucket.charged_kwh += row.charge_kw * dt;
+    bucket.discharged_kwh += row.discharge_kw * dt;
+    bucket.soc_kwh_end = row.soc_kwh_end;
+  }
+  return [...buckets.values()].map((bucket) => ({
+    start_minute: bucket.start_minute,
+    avg_price_aud_per_mwh: bucket.price_sum / bucket.count,
+    charged_kwh: bucket.charged_kwh,
+    discharged_kwh: bucket.discharged_kwh,
+    soc_kwh_end: bucket.soc_kwh_end
+  }));
+}
+
+function p02ErrorMessage(status, data) {
+  let detail = "";
+  if (data && typeof data.detail === "string") {
+    detail = data.detail;
+  } else if (data && Array.isArray(data.detail)) {
+    detail = data.detail.map((item) => item.msg || JSON.stringify(item)).join("; ");
+  }
+  if (status === 422) {
+    return `Rejected (422): ${detail || "the request cannot be satisfied as stated."} `
+      + "Nothing was relaxed or partially applied — adjust the inputs and retry.";
+  }
+  if (status === 503) {
+    return `Optimiser fault (503): ${detail || "the solver failed."} `
+      + "No schedule was returned; this is not an input problem, so retrying later may work.";
+  }
+  if (status === 404) {
+    return `Not found (404): ${detail || "unknown scenario."}`;
+  }
+  return `Request failed (HTTP ${status})${detail ? `: ${detail}` : ""}.`;
+}
+/* p02-pure:end */
+
+function fmtAud(value) {
+  const sign = value < 0 ? "-$" : "$";
+  return `${sign}${Math.abs(value).toFixed(2)}`;
+}
+
+function fmtClock(minute) {
+  const day = Math.floor(minute / 1440);
+  const hh = String(Math.floor((minute % 1440) / 60)).padStart(2, "0");
+  const mm = String(minute % 60).padStart(2, "0");
+  return day > 0 ? `d${day + 1} ${hh}:${mm}` : `${hh}:${mm}`;
+}
+
+function readP02Inputs() {
+  const numOrNull = (id) => {
+    const raw = document.getElementById(id).value.trim();
+    return raw === "" ? null : Number(raw);
+  };
+  const num = (id) => Number(document.getElementById(id).value);
+  const source = document.getElementById("p02Source").value;
+  const parsed = parseP02Prices(document.getElementById("p02Prices").value);
+  const values = {
+    source,
+    scenario: document.getElementById("p02Scenario").value,
+    prices: parsed.prices,
+    interval_minutes: num("p02Interval"),
+    battery: {
+      capacity_kwh: num("p02Capacity"),
+      max_charge_kw: num("p02ChargeKw"),
+      max_discharge_kw: num("p02DischargeKw"),
+      soc_min_fraction: num("p02SocMin") / 100,
+      soc_max_fraction: num("p02SocMax") / 100,
+      initial_soc_fraction: num("p02InitialSoc") / 100,
+      charge_efficiency: num("p02ChargeEff") / 100,
+      discharge_efficiency: num("p02DischargeEff") / 100
+    },
+    degradation_cost_aud_per_kwh: num("p02Degradation"),
+    doe_export_limit_kw: numOrNull("p02Doe"),
+    require_terminal_soc: document.getElementById("p02RequireTerminal").checked,
+    min_final_soc_fraction: (() => {
+      const pct = numOrNull("p02MinFinal");
+      return pct === null ? null : pct / 100;
+    })()
+  };
+  const errors = [...(source === "custom" ? parsed.errors : []), ...validateP02Inputs(values)];
+  return { values, errors };
+}
+
+function showP02Error(message) {
+  const box = document.getElementById("p02Error");
+  box.textContent = message;
+  box.hidden = !message;
+}
+
+function renderP02Chart(result, capacityKwh) {
+  const horizon = result.interval_count * result.interval_minutes;
+  const bucketMinutes = horizon <= 1440 ? 60 : 360;
+  const buckets = aggregateP02Buckets(result, bucketMinutes);
+  const width = 720;
+  const height = 300;
+  const left = 52;
+  const right = 52;
+  const top = 16;
+  const mainH = 178;
+  const stripTop = 226;
+  const stripH = 40;
+  const plotW = width - left - right;
+  const x = (minute) => left + (minute / horizon) * plotW;
+  const prices = result.schedule.map((row) => row.price_aud_per_mwh);
+  const squash = (p) => Math.sign(p) * Math.sqrt(Math.abs(p));
+  let lo = Math.min(0, ...prices.map(squash));
+  let hi = Math.max(0, ...prices.map(squash));
+  if (hi - lo < 1) { hi += 0.5; lo -= 0.5; }
+  const yPrice = (p) => top + (1 - (squash(p) - lo) / (hi - lo)) * mainH;
+  const ySoc = (kwh) => top + (1 - kwh / capacityKwh) * mainH;
+  const pricePoints = result.schedule
+    .map((row) => `${x(row.start_minute).toFixed(1)},${yPrice(row.price_aud_per_mwh).toFixed(1)}`)
+    .join(" ");
+  const socPoints = [`${x(0).toFixed(1)},${ySoc(result.initial_soc_kwh).toFixed(1)}`]
+    .concat(result.schedule.map((row) => (
+      `${x(row.start_minute + result.interval_minutes).toFixed(1)},${ySoc(row.soc_kwh_end).toFixed(1)}`
+    )))
+    .join(" ");
+  const maxBucketKwh = Math.max(0.001, ...buckets.map(
+    (bucket) => Math.max(bucket.charged_kwh, bucket.discharged_kwh)
+  ));
+  const barW = Math.max(2, (bucketMinutes / horizon) * plotW - 2);
+  const bars = buckets.map((bucket) => {
+    const bx = x(bucket.start_minute) + 1;
+    const midY = stripTop + stripH / 2;
+    const disH = (bucket.discharged_kwh / maxBucketKwh) * (stripH / 2);
+    const chgH = (bucket.charged_kwh / maxBucketKwh) * (stripH / 2);
+    return `<rect class="p02-bar-discharge" x="${bx.toFixed(1)}" y="${(midY - disH).toFixed(1)}" width="${barW.toFixed(1)}" height="${disH.toFixed(1)}"><title>${fmtClock(bucket.start_minute)} discharged ${bucket.discharged_kwh.toFixed(2)} kWh</title></rect>`
+      + `<rect class="p02-bar-charge" x="${bx.toFixed(1)}" y="${midY.toFixed(1)}" width="${barW.toFixed(1)}" height="${chgH.toFixed(1)}"><title>${fmtClock(bucket.start_minute)} charged ${bucket.charged_kwh.toFixed(2)} kWh</title></rect>`;
+  }).join("");
+  const hourTicks = [];
+  const tickStep = horizon <= 1440 ? 360 : 1440;
+  for (let minute = 0; minute <= horizon; minute += tickStep) {
+    hourTicks.push(
+      `<line class="p02-grid" x1="${x(minute).toFixed(1)}" y1="${top}" x2="${x(minute).toFixed(1)}" y2="${stripTop + stripH}"></line>`
+      + `<text class="p02-axis" x="${x(minute).toFixed(1)}" y="${height - 8}" text-anchor="middle">${fmtClock(minute)}</text>`
+    );
+  }
+  const maxPrice = Math.max(...prices);
+  const minPrice = Math.min(...prices);
+  document.getElementById("p02Chart").innerHTML =
+    `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="NSW1 price, battery state of charge, and hourly charge and discharge chart. Net profit ${fmtAud(result.net_profit_aud)} over ${result.interval_count} intervals.">`
+    + hourTicks.join("")
+    + `<line class="p02-zero" x1="${left}" y1="${yPrice(0).toFixed(1)}" x2="${width - right}" y2="${yPrice(0).toFixed(1)}"></line>`
+    + `<polyline class="p02-price-line" points="${pricePoints}"></polyline>`
+    + `<polyline class="p02-soc-line" points="${socPoints}"></polyline>`
+    + `<text class="p02-axis" x="${left - 6}" y="${(yPrice(maxPrice) + 4).toFixed(1)}" text-anchor="end">$${Math.round(maxPrice).toLocaleString("en-AU")}</text>`
+    + `<text class="p02-axis" x="${left - 6}" y="${(yPrice(minPrice) + 4).toFixed(1)}" text-anchor="end">$${Math.round(minPrice).toLocaleString("en-AU")}</text>`
+    + `<text class="p02-axis" x="${width - right + 6}" y="${top + 4}">100%</text>`
+    + `<text class="p02-axis" x="${width - right + 6}" y="${top + mainH}">0%</text>`
+    + `<line class="p02-zero" x1="${left}" y1="${stripTop + stripH / 2}" x2="${width - right}" y2="${stripTop + stripH / 2}"></line>`
+    + bars
+    + "</svg>";
+  document.getElementById("p02ChartNote").textContent =
+    `Price axis uses a signed square-root scale so a $15,000/MWh spike does not flatten the rest of the day `
+    + `(range $${Math.round(minPrice).toLocaleString("en-AU")} to $${Math.round(maxPrice).toLocaleString("en-AU")}/MWh). `
+    + `Bars aggregate dispatch per ${bucketMinutes === 60 ? "hour" : "6 hours"}: discharge above the line, charge below.`;
+  return buckets;
+}
+
+function renderP02Result(result, capacityKwh, modeLabel, pathLabel, status) {
+  document.getElementById("p02NetOut").textContent = fmtAud(result.net_profit_aud);
+  document.getElementById("p02EnergyOut").textContent =
+    `${result.charged_kwh.toFixed(1)} / ${result.discharged_kwh.toFixed(1)} kWh`;
+  document.getElementById("p02CyclesOut").textContent =
+    result.equivalent_full_cycles.toFixed(2);
+  document.getElementById("p02FinalSocOut").textContent =
+    `${((result.final_soc_kwh / capacityKwh) * 100).toFixed(0)}% (${result.final_soc_kwh.toFixed(1)} kWh)`;
+  document.getElementById("p02ModeChip").textContent = modeLabel;
+  const buckets = renderP02Chart(result, capacityKwh);
+  const tbody = document.getElementById("p02TableBody");
+  clearEl(tbody);
+  for (const bucket of buckets) {
+    const tr = document.createElement("tr");
+    const cells = [
+      fmtClock(bucket.start_minute),
+      `$${bucket.avg_price_aud_per_mwh.toFixed(0)}`,
+      bucket.charged_kwh.toFixed(2),
+      bucket.discharged_kwh.toFixed(2),
+      `${((bucket.soc_kwh_end / capacityKwh) * 100).toFixed(0)}%`
+    ];
+    for (const cell of cells) tr.appendChild(makeEl("td", "mono", cell));
+    tbody.appendChild(tr);
+  }
+  document.getElementById("p02ConsolePath").textContent = pathLabel;
+  document.getElementById("p02HttpMeta").textContent = `HTTP ${status}`;
+  const summary = { ...result };
+  delete summary.schedule;
+  summary.schedule_intervals = result.schedule.length;
+  document.getElementById("p02Console").textContent = JSON.stringify(summary, null, 2);
+}
+
+async function runP02Optimize() {
+  const { values, errors } = readP02Inputs();
+  if (errors.length > 0) {
+    showP02Error(`Check the inputs — no request was sent: ${errors.join(" ")}`);
+    document.getElementById("p02HttpMeta").textContent = "VALIDATION";
+    return;
+  }
+  showP02Error("");
+  const btn = document.getElementById("p02OptimizeBtn");
+  btn.disabled = true;
+  document.getElementById("p02HttpMeta").textContent = "RUNNING";
+  const knobs = {
+    battery: values.battery,
+    degradation_cost_aud_per_kwh: values.degradation_cost_aud_per_kwh,
+    doe_export_limit_kw: values.doe_export_limit_kw,
+    require_terminal_soc: values.require_terminal_soc,
+    min_final_soc_fraction: values.min_final_soc_fraction
+  };
+  const isScenario = values.source === "scenario";
+  const path = isScenario ? "/api/v1/p02/optimize/scenario" : "/api/v1/p02/optimize";
+  const payload = isScenario
+    ? { scenario: values.scenario, ...knobs }
+    : { prices_aud_per_mwh: values.prices, interval_minutes: values.interval_minutes, ...knobs };
+  const sandboxRequest = {
+    prices_aud_per_mwh: isScenario ? p02ScenarioPrices(values.scenario) : values.prices,
+    interval_minutes: isScenario ? 5 : values.interval_minutes,
+    ...knobs
+  };
+  try {
+    if (liveApiBase) {
+      let res;
+      try {
+        res = await fetch(`${liveApiBase}${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+      } catch (networkErr) {
+        const result = sandboxOptimizeP02(sandboxRequest);
+        renderP02Result(result, values.battery.capacity_kwh,
+          "Browser Sandbox fallback (gateway unreachable) — greedy dispatch, live LP may earn more",
+          `POST ${path} (sandbox)`, 200);
+        showP02Error(`Gateway unreachable (${networkErr.message}) — showing the Browser Sandbox result instead.`);
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        /* A 422/503 from the gateway is the answer, not a cue to
+           silently substitute a sandbox schedule. */
+        showP02Error(p02ErrorMessage(res.status, data));
+        document.getElementById("p02ConsolePath").textContent = `POST ${path}`;
+        document.getElementById("p02HttpMeta").textContent = `HTTP ${res.status}`;
+        document.getElementById("p02Console").textContent = JSON.stringify(data, null, 2);
+        return;
+      }
+      renderP02Result(data, values.battery.capacity_kwh,
+        "Live gateway — exact HiGHS LP", `POST ${path}`, res.status);
+      return;
+    }
+    const result = sandboxOptimizeP02(sandboxRequest);
+    renderP02Result(result, values.battery.capacity_kwh,
+      "Browser Sandbox — greedy dispatch, live LP may earn more",
+      `POST ${path} (sandbox)`, 200);
+  } catch (err) {
+    showP02Error(p02ErrorMessage(err.status || 422, { detail: err.message }));
+    document.getElementById("p02HttpMeta").textContent = `HTTP ${err.status || 422}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+const P02_PRESETS = {
+  normal: { source: "scenario", scenario: "normal_day", doe: "", chargeKw: 5, minFinal: "" },
+  spike: { source: "scenario", scenario: "evening_peak_spike", doe: "", chargeKw: 5, minFinal: "" },
+  negative: { source: "scenario", scenario: "negative_midday", doe: "", chargeKw: 5, minFinal: "" },
+  doe2: { source: "scenario", scenario: "evening_peak_spike", doe: "2", chargeKw: 5, minFinal: "" },
+  backstop: { source: "scenario", scenario: "normal_day", doe: "0", chargeKw: 5, minFinal: "" },
+  infeasible: { source: "scenario", scenario: "normal_day", doe: "", chargeKw: 0, minFinal: "95" },
+  custom: {
+    source: "custom", scenario: "normal_day", doe: "", chargeKw: 5, minFinal: "",
+    prices: "40, 40, 40, 40, 300, 520, 480, 120", interval: 60
+  }
+};
+
+function applyP02Preset(name) {
+  const preset = P02_PRESETS[name];
+  if (!preset) return;
+  document.getElementById("p02Source").value = preset.source;
+  document.getElementById("p02Scenario").value = preset.scenario;
+  document.getElementById("p02Doe").value = preset.doe;
+  document.getElementById("p02ChargeKw").value = preset.chargeKw;
+  document.getElementById("p02MinFinal").value = preset.minFinal;
+  if (preset.prices) document.getElementById("p02Prices").value = preset.prices;
+  if (preset.interval) document.getElementById("p02Interval").value = preset.interval;
+  syncP02SourceFields();
+  runP02Optimize();
+}
+
+function syncP02SourceFields() {
+  const isCustom = document.getElementById("p02Source").value === "custom";
+  document.getElementById("p02CustomWrap").hidden = !isCustom;
+  document.getElementById("p02ScenarioWrap").hidden = isCustom;
+}
+
+function initP02() {
+  document.getElementById("p02OptimizeBtn").addEventListener("click", runP02Optimize);
+  document.getElementById("p02Source").addEventListener("change", syncP02SourceFields);
+  for (const btn of document.querySelectorAll("[data-p02-preset]")) {
+    btn.addEventListener("click", () => applyP02Preset(btn.getAttribute("data-p02-preset")));
+  }
+  syncP02SourceFields();
+  runP02Optimize();
+}
+
 /* ===== UI Rendering ===== */
 function renderCopilotResult(data) {
   document.getElementById("aiAnswerBox").textContent = data.answer || "";
@@ -797,6 +1406,7 @@ function applyP01Preset(name) {
   }
   document.getElementById("p01Backstop").checked = preset.backstop;
   renderP01Visualizer();
+  initP02();
 }
 
 function showP01Result(pathLabel, status, data) {
@@ -1133,6 +1743,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   connectGateway(sanitized).then(() => {
     handleAskCopilot(document.getElementById("aiQuestionInput").value);
+    if (liveApiBase) runP02Optimize();
     runProbe("/health");
   });
 });
