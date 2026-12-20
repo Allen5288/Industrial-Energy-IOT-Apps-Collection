@@ -1,6 +1,6 @@
 # Project 02 — AEMO NSW1 5-Minute Battery Arbitrage Optimizer
 
-> **API Prefix:** `/api/v1/p02` · **Standards:** AEMO NEM 5-Minute Settlement (5MS), `NSW1` Regional Reference Price · **Status:** Day 3 of 5 (2026-12-20) — LP + router live on the shared gateway, fault/edge hardening in place
+> **API Prefix:** `/api/v1/p02` · **Standards:** AEMO NEM 5-Minute Settlement (5MS), `NSW1` Regional Reference Price · **Status:** Day 4 of 5 (2026-12-21) — LP + router live on the shared gateway, fault/edge hardening in place, interactive chart + sandbox in the showcase
 
 Computes the profit-maximising charge/discharge schedule for a
 battery trading against NSW1 spot prices, exactly, as a linear
@@ -235,9 +235,87 @@ Two structural changes sit behind the table:
   `LLM_PROVIDER=sample` and `AI_ALLOW_LIVE_CALLS=false` untouched,
   no cost-cap changes. Health probing stays `GET /health`.
 
+## Day 4 — Interactive chart + Browser Sandbox (2026-12-21)
+
+The showcase (`docs/`) gains a **P02: NSW1 Battery Optimizer** tab
+beside the Project 01 panel, following the same pattern: preset
+scenarios, custom inputs, live gateway calls, and a client-side
+sandbox when the gateway is unreachable. No gateway code changed —
+the tab calls only the existing compute-only endpoints
+(`POST /api/v1/p02/optimize` and `/optimize/scenario`).
+
+What the tab does:
+
+- **Presets:** the three bundled scenarios, the spike under a
+  2 kW DOE ceiling, an emergency-backstop DOE of 0 kW, a custom
+  8-interval price series, and an infeasible terminal-SoC floor
+  that demonstrates the 422 path.
+- **Custom inputs:** price source (bundled scenario or a pasted
+  AUD/MWh series of 1–288 values with its interval length),
+  capacity, charge/discharge power, usable SoC window, initial
+  SoC, charge/discharge efficiency, degradation cost, DOE export
+  ceiling (blank = none), terminal-SoC requirement, and an
+  explicit min-final-SoC floor. Defaults match `BatteryConfig`.
+- **Client-side validation mirrors `models.py`** (ranges, SoC
+  window consistency, initial SoC inside the window, price sanity
+  band −$1,000 to $20,000/MWh, degradation cap), so common
+  mistakes are caught before a request is sent. The server stays
+  authoritative: a gateway `422` (invalid or proven infeasible)
+  or `503` (solver fault) is displayed with its detail and is
+  **never** silently replaced by a sandbox schedule. Only a
+  network-level failure falls back to the sandbox, labelled as
+  such.
+- **Chart:** spot price (signed square-root scale, so the
+  $15,000/MWh spike does not flatten the rest of the day) against
+  state of charge, with per-hour charged/discharged energy bars,
+  KPI tiles (net profit, charged/discharged kWh, equivalent full
+  cycles, final SoC), an aggregated schedule table, and the AUD
+  breakdown as JSON (totals only, not 288 schedule rows).
+
+### Browser Sandbox honesty
+
+Offline, the sandbox reproduces the bundled scenario shapes
+exactly and dispatches with a deterministic greedy pair-matching
+heuristic: candidate charge/discharge trades ranked by profit per
+kWh of stored-energy swing, applied subject to power caps, the
+SoC window, the DOE ceiling, the terminal floor, degradation
+veto, and Day 3 simultaneous-cycle netting. It respects every
+physical limit and its accounting matches its schedule, but it is
+not the exact LP — sandbox profit can sit below the live HiGHS
+optimum, and the panel says so. An unreachable terminal floor is
+a sandbox `422`, mirroring the gateway.
+
+### Files (Day 4)
+
+- `docs/index.html` — P02 tab + panel (presets, inputs, KPIs,
+  chart, schedule table, console), workbench intro updated.
+- `docs/app.js` — scenario/validation/sandbox pure logic, live
+  optimize calls with 422/503 handling, SVG chart + table
+  rendering, preset wiring; re-runs live once the gateway probe
+  connects.
+- `docs/styles.css` — chart, table, error-box, and form-control
+  styles on the existing theme variables.
+- `tests/test_p02_showcase_ui.py` — guards the tab wiring:
+  panel/tab ids, existing-endpoint-only calls, 422/503 handling,
+  sandbox markers, and health probing staying on `GET /health`.
+
+### Honest limits (Day 4)
+
+- Sandbox dispatch is greedy, not optimal (above); live numbers
+  are the exact LP. Perfect-foresight and spot-only limits from
+  Day 1 are unchanged, and the DOE ceiling remains caller-stated
+  (Day 3 limit).
+- The chart aggregates dispatch into hourly buckets (6-hourly for
+  horizons over a day); the full 5-minute schedule is in the API
+  response, not rendered row by row.
+- Cost guardrails unchanged: no external calls added, no gateway
+  behaviour change; `LLM_PROVIDER=sample` and
+  `AI_ALLOW_LIVE_CALLS=false` untouched, no cost-cap changes.
+  Health probing stays `GET /health`.
+
 ## 5-Day Completion Plan
 - [x] **Day 1 (2026-12-18):** Linear program formulation (HiGHS) + bundled NSW1 sample datasets + unit tests
 - [x] **Day 2 (2026-12-19):** `GET /api/v1/p02/scenarios` and `POST /api/v1/p02/optimize` endpoints on the gateway + catalog update
 - [x] **Day 3 (2026-12-20):** Edge-case tests (negative prices, infeasible DOE, zero- vs high-degradation) and fault handling
-- [ ] **Day 4:** Interactive price vs. SoC/dispatch chart in `docs/` with sandbox fallback
+- [x] **Day 4 (2026-12-21):** Interactive price vs. SoC/dispatch chart in `docs/` with sandbox fallback
 - [ ] **Day 5:** Docs, benchmark notes, mark Project 02 complete in `PROGRESS.md`

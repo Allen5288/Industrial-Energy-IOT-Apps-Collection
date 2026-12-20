@@ -935,6 +935,30 @@ details.prompt-details pre {
 .viz-swatch.marker { background: var(--ink); width: 3px; border-radius: 1px; }
 .viz-note { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; line-height: 1.5; }
 
+/* P02 Day 4: NSW1 price vs SoC/dispatch chart + schedule table */
+.field select, .field textarea { width: 100%; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; min-height: 40px; }
+.field textarea { resize: vertical; line-height: 1.5; }
+.kpi-row.four { grid-template-columns: repeat(4, 1fr); }
+.p02-chart svg { width: 100%; height: auto; display: block; }
+.p02-grid { stroke: var(--line); stroke-width: 1; }
+.p02-zero { stroke: var(--line-strong); stroke-width: 1; }
+.p02-price-line { fill: none; stroke: var(--amber); stroke-width: 2; }
+.p02-soc-line { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.p02-bar-discharge { fill: var(--accent); }
+.p02-bar-charge { fill: var(--info); }
+.p02-axis { fill: var(--muted); font-size: 11px; font-family: "IBM Plex Mono", monospace; }
+.viz-swatch.p02-swatch-price { background: var(--amber); }
+.viz-swatch.p02-swatch-soc { background: var(--accent); }
+.viz-swatch.p02-swatch-discharge { background: var(--accent); }
+.viz-swatch.p02-swatch-charge { background: var(--info); }
+.p02-error { margin-top: 12px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--danger); background: var(--danger-soft); color: var(--ink); font-size: 13px; line-height: 1.5; }
+.p02-table-wrap { max-height: 320px; overflow: auto; }
+.p02-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.p02-table th, .p02-table td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.p02-table th:first-child, .p02-table td:first-child { text-align: left; }
+.p02-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+
+
 /* Catalog Cards */
 .filter-bar {
   display: flex;

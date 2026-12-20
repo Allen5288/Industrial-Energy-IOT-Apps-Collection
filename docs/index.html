@@ -88,7 +88,7 @@
     <div class="sec-head">
       <div>
         <h2>Interactive OT &amp; AI Operations Workbench</h2>
-        <p>Test the cost-controlled AI Ops Copilot, evaluate Project 01 CSIP-AUS Dynamic Operating Envelopes, and probe gateway endpoints directly.</p>
+        <p>Test the cost-controlled AI Ops Copilot, evaluate Project 01 CSIP-AUS Dynamic Operating Envelopes, optimise Project 02 NSW1 battery dispatch against spot prices, and probe gateway endpoints directly.</p>
       </div>
     </div>
 
@@ -96,6 +96,7 @@
       <div role="tablist" aria-label="Interactive workbench tools" id="workbenchTablist">
         <button type="button" role="tab" id="tab-ai" aria-selected="true" tabindex="0" data-panel="panel-ai">AI Ops Copilot (Cost Controlled)</button>
         <button type="button" role="tab" id="tab-p01" aria-selected="false" tabindex="-1" data-panel="panel-p01">P01: CSIP-AUS DOE Enforcer</button>
+        <button type="button" role="tab" id="tab-p02" aria-selected="false" tabindex="-1" data-panel="panel-p02">P02: NSW1 Battery Optimizer</button>
         <button type="button" role="tab" id="tab-api" aria-selected="false" tabindex="-1" data-panel="panel-api">Gateway Health &amp; API Tester</button>
       </div>
     </div>
@@ -280,7 +281,176 @@
       </div>
     </div>
 
-    <!-- Tab 3: Gateway Health & API Tester -->
+    <!-- Tab 3: P02 AEMO NSW1 Battery Optimizer -->
+    <div role="tabpanel" id="panel-p02" aria-labelledby="tab-p02" hidden>
+      <div class="panel-shell">
+        <div class="panel-head">
+          <strong>P02 — AEMO NSW1 5-Minute Battery Arbitrage Optimizer</strong>
+          <span id="p02ModeChip">Exact HiGHS LP live · greedy Browser Sandbox offline</span>
+        </div>
+        <div class="panel-body">
+          <div class="lab-grid">
+            <div class="form-box">
+              <div class="preset-row" role="group" aria-label="NSW1 battery demo scenarios">
+                <button class="btn sm" type="button" data-p02-preset="normal">Normal day</button>
+                <button class="btn sm" type="button" data-p02-preset="spike">Evening spike $15,000</button>
+                <button class="btn sm" type="button" data-p02-preset="negative">Negative midday</button>
+                <button class="btn sm" type="button" data-p02-preset="doe2">Spike + 2 kW DOE</button>
+                <button class="btn sm" type="button" data-p02-preset="backstop">DOE backstop (0 kW)</button>
+                <button class="btn sm" type="button" data-p02-preset="custom">Custom prices</button>
+                <button class="btn sm" type="button" data-p02-preset="infeasible">Infeasible floor (422)</button>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p02Source">Price source</label>
+                  <select id="p02Source">
+                    <option value="scenario" selected>Bundled NSW1 scenario</option>
+                    <option value="custom">Custom price series</option>
+                  </select>
+                </div>
+                <div class="field" id="p02ScenarioWrap">
+                  <label for="p02Scenario">Scenario</label>
+                  <select id="p02Scenario">
+                    <option value="normal_day" selected>normal_day — solar dip to evening peak</option>
+                    <option value="evening_peak_spike">evening_peak_spike — 17:30 scarcity spike</option>
+                    <option value="negative_midday">negative_midday — paid to charge</option>
+                  </select>
+                </div>
+              </div>
+              <div id="p02CustomWrap" hidden>
+                <div class="field">
+                  <label for="p02Prices">Prices (AUD/MWh, comma or space separated, 1–288 values)</label>
+                  <textarea id="p02Prices" rows="3" class="mono">40, 40, 40, 40, 300, 520, 480, 120</textarea>
+                </div>
+                <div class="field">
+                  <label for="p02Interval">Interval minutes (1–60)</label>
+                  <input id="p02Interval" type="number" min="1" max="60" step="1" value="60">
+                </div>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p02Capacity">Capacity (kWh)</label>
+                  <input id="p02Capacity" type="number" min="0" step="0.5" value="13.5">
+                </div>
+                <div class="field">
+                  <label for="p02InitialSoc">Initial SoC (%)</label>
+                  <input id="p02InitialSoc" type="number" min="0" max="100" step="1" value="50">
+                </div>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p02ChargeKw">Max charge (kW)</label>
+                  <input id="p02ChargeKw" type="number" min="0" step="0.5" value="5">
+                </div>
+                <div class="field">
+                  <label for="p02DischargeKw">Max discharge (kW)</label>
+                  <input id="p02DischargeKw" type="number" min="0" step="0.5" value="5">
+                </div>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p02SocMin">Usable SoC min (%)</label>
+                  <input id="p02SocMin" type="number" min="0" max="100" step="1" value="10">
+                </div>
+                <div class="field">
+                  <label for="p02SocMax">Usable SoC max (%)</label>
+                  <input id="p02SocMax" type="number" min="0" max="100" step="1" value="95">
+                </div>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p02ChargeEff">Charge efficiency (%)</label>
+                  <input id="p02ChargeEff" type="number" min="1" max="100" step="1" value="95">
+                </div>
+                <div class="field">
+                  <label for="p02DischargeEff">Discharge efficiency (%)</label>
+                  <input id="p02DischargeEff" type="number" min="1" max="100" step="1" value="95">
+                </div>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p02Degradation">Degradation ($/kWh throughput)</label>
+                  <input id="p02Degradation" type="number" min="0" max="10" step="0.01" value="0.05">
+                </div>
+                <div class="field">
+                  <label for="p02Doe">DOE export limit (kW, blank = none)</label>
+                  <input id="p02Doe" type="number" min="0" step="0.5" placeholder="No ceiling">
+                </div>
+              </div>
+              <div class="field">
+                <label for="p02MinFinal">Min final SoC (%, blank = none)</label>
+                <input id="p02MinFinal" type="number" min="0" max="100" step="1" placeholder="No explicit floor">
+              </div>
+              <label class="check-row">
+                <input id="p02RequireTerminal" type="checkbox" checked>
+                <span>End at or above starting SoC (no draining unpaid energy)</span>
+              </label>
+              <button class="btn primary sm" type="button" id="p02OptimizeBtn">Optimise Dispatch</button>
+              <p class="viz-note">Live mode posts to the compute-only <span class="mono">/api/v1/p02/optimize</span> endpoints and shows the exact HiGHS schedule. Offline, the Browser Sandbox mirrors the same scenarios and input contracts with a greedy dispatcher that respects every physical limit, so sandbox profit can sit below the LP optimum. A gateway 422 (infeasible or invalid) or 503 (solver fault) is shown as-is, never replaced by a sandbox schedule.</p>
+              <div class="p02-error" id="p02Error" role="alert" hidden></div>
+            </div>
+
+            <div>
+              <div class="kpi-row four">
+                <div class="kpi">
+                  <strong id="p02NetOut">—</strong>
+                  <span>Net profit (AUD)</span>
+                </div>
+                <div class="kpi">
+                  <strong id="p02EnergyOut">—</strong>
+                  <span>Charged / discharged</span>
+                </div>
+                <div class="kpi">
+                  <strong id="p02CyclesOut">—</strong>
+                  <span>Equivalent full cycles</span>
+                </div>
+                <div class="kpi">
+                  <strong id="p02FinalSocOut">—</strong>
+                  <span>Final SoC</span>
+                </div>
+              </div>
+              <div class="viz-box">
+                <div class="viz-head">
+                  <strong>Price vs SoC / dispatch</strong>
+                  <span class="pill-tag info">NSW1 · AUD/MWh</span>
+                </div>
+                <div class="p02-chart" id="p02Chart"></div>
+                <div class="viz-legend">
+                  <span><i class="viz-swatch p02-swatch-price"></i>Spot price (left)</span>
+                  <span><i class="viz-swatch p02-swatch-soc"></i>State of charge (right)</span>
+                  <span><i class="viz-swatch p02-swatch-discharge"></i>Discharged / bucket</span>
+                  <span><i class="viz-swatch p02-swatch-charge"></i>Charged / bucket</span>
+                </div>
+                <p class="viz-note" id="p02ChartNote">Run the optimiser to draw the schedule.</p>
+              </div>
+              <div class="viz-box">
+                <div class="viz-head">
+                  <strong>Schedule summary</strong>
+                  <span>Aggregated buckets, end-of-bucket SoC</span>
+                </div>
+                <div class="p02-table-wrap">
+                  <table class="p02-table">
+                    <thead>
+                      <tr><th>Start</th><th>Avg $/MWh</th><th>Charged kWh</th><th>Discharged kWh</th><th>End SoC</th></tr>
+                    </thead>
+                    <tbody id="p02TableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="console-card">
+                <div class="console-head">
+                  <span id="p02ConsolePath">POST /api/v1/p02/optimize/scenario</span>
+                  <span id="p02HttpMeta">READY</span>
+                </div>
+                <pre id="p02Console">Optimise a scenario to inspect the AUD breakdown. The per-interval schedule is drawn above; the console shows the totals without 288 schedule rows.</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Gateway Health & API Tester -->
     <div role="tabpanel" id="panel-api" aria-labelledby="tab-api" hidden>
       <div class="panel-shell">
         <div class="panel-head">
