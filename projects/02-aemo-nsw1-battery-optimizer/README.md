@@ -1,6 +1,6 @@
 # Project 02 — AEMO NSW1 5-Minute Battery Arbitrage Optimizer
 
-> **API Prefix:** `/api/v1/p02` · **Standards:** AEMO NEM 5-Minute Settlement (5MS), `NSW1` Regional Reference Price · **Status:** Day 4 of 5 (2026-12-21) — LP + router live on the shared gateway, fault/edge hardening in place, interactive chart + sandbox in the showcase
+> **API Prefix:** `/api/v1/p02` · **Standards:** AEMO NEM 5-Minute Settlement (5MS), `NSW1` Regional Reference Price · **Status:** Complete (Day 5, 2026-12-22) — live on the shared gateway and showcase
 
 Computes the profit-maximising charge/discharge schedule for a
 battery trading against NSW1 spot prices, exactly, as a linear
@@ -313,9 +313,209 @@ a sandbox `422`, mirroring the gateway.
   `AI_ALLOW_LIVE_CALLS=false` untouched, no cost-cap changes.
   Health probing stays `GET /health`.
 
+## Day 5 — Architecture, benchmark notes, runbook & case close (2026-12-22)
+
+### How it fits together
+
+```mermaid
+flowchart LR
+    Caller[Caller / showcase P02 tab] -->|POST /optimize or /optimize/scenario| Router[router.py<br/>422 / 404 / 503 mapping]
+    Router --> Models[models.py<br/>contracts + validation]
+    Models --> Engine[engine.py<br/>HiGHS LP + netting + verify]
+    Scenarios[(Bundled NSW1 profiles<br/>288 x 5-min)] --> Engine
+    Engine --> Result[Schedule + AUD breakdown]
+    Showcase[GitHub Pages tab] -->|live calls, or greedy sandbox on network failure| Router
+```
+
+The split that matters: `models.py` is the wire contract,
+`router.py` only maps HTTP (validation/infeasibility `422`,
+unknown scenario `404`, solver fault `503`) and `engine.py` owns
+the optimisation as pure, testable functions. The DOE ceiling is
+an input constraint here; the authoritative published envelope
+lives in Project 01. Nothing probabilistic sits in the dispatch
+path, and every schedule is re-verified against the physical
+limits before it is returned.
+
+### Endpoints (complete surface)
+
+| Endpoint | What it does |
+| :--- | :--- |
+| `GET /api/v1/p02/status` | Region, solver, scenario names, endpoints, `state_changing: false`, `auth_required: false` |
+| `GET /api/v1/p02/scenarios` | Bundled profiles summarised (shape + price range) |
+| `GET /api/v1/p02/scenarios/{name}` | One full 288-interval price series (`404` unknown) |
+| `POST /api/v1/p02/optimize` | Caller-supplied prices (1–288 intervals) → schedule + AUD breakdown |
+| `POST /api/v1/p02/optimize/scenario` | Bundled scenario by name, same battery/degradation/DOE knobs |
+| `GET /health` | Gateway health probe (use this path on the public Cloud Run URL) |
+
+### Benchmark notes (measured, illustrative profiles)
+
+Measured locally against the engine on `main` (Python 3.12,
+SciPy 1.11 HiGHS, median of 21 runs, default 13.5 kWh / 5 kW
+battery, degradation $0.05/kWh throughput, terminal SoC held at
+the starting level). These are deterministic results on the
+bundled illustrative profiles, not recorded market outcomes and
+not a revenue forecast:
+
+| Case | Net profit | Charged / discharged | Solve time |
+| :--- | ---: | ---: | ---: |
+| `normal_day` (288 intervals) | $3.17 | 17.76 / 16.03 kWh | ~10 ms |
+| `evening_peak_spike` (288) | $87.29 | 17.76 / 16.03 kWh | ~11 ms |
+| `negative_midday` (288) | $4.23 | 17.76 / 16.03 kWh | ~10 ms |
+| Spike under a 2 kW DOE ceiling | $35.50 | 14.40 / 13.00 kWh | — |
+| Spike under a 0 kW backstop | $0.00 | 0 / 0 kWh (idle) | — |
+| Flat $50 → $500/MWh, 48 half-hours | $1.96 | 6.39 / 5.77 kWh | ~2 ms |
+| Spike, 200 kWh / 100 kW commercial unit | $1,652.34 | 263.16 / 237.50 kWh | — |
+
+Reading the table: the spike day earns ~28x the normal day from
+the *same* throughput (1.25 equivalent full cycles) — value sits
+in holding charge for scarcity intervals, not in cycling more. A
+2 kW DOE ceiling cuts spike profit by ~59% because export power,
+not stored energy, becomes the binding constraint; a 0 kW
+backstop correctly idles the battery rather than erroring. Solve
+time is negligible next to a 5-minute dispatch interval and next
+to the gateway's cold start, so no caching or async job layer is
+warranted at this scale. Cloud Run timings will differ (shared
+1 vCPU, cold start after scale-to-zero); no live-gateway latency
+is claimed here.
+
+Sandbox vs LP, restated plainly: the showcase sandbox is a
+greedy pair-matching heuristic, not the exact LP. On the bundled
+profiles it lands close to the figures above, but that is a
+property of these simple shapes — on arbitrary price series its
+profit can sit below the HiGHS optimum, and only the live
+endpoints return the exact optimum.
+
+### Demo walkthrough (local)
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+uvicorn gateway.main:app --port 8080
+```
+
+1. Health, status and scenario catalogue:
+
+   ```bash
+   curl localhost:8080/health
+   curl localhost:8080/api/v1/p02/status
+   curl localhost:8080/api/v1/p02/scenarios
+   ```
+
+2. Spike day, uncapped then under a 2 kW DNSP envelope — compare
+   `net_profit_aud` (~$87.29 vs ~$35.50 on the bundled profile):
+
+   ```bash
+   curl -X POST localhost:8080/api/v1/p02/optimize/scenario \
+     -H 'Content-Type: application/json' \
+     -d '{"scenario": "evening_peak_spike"}'
+   curl -X POST localhost:8080/api/v1/p02/optimize/scenario \
+     -H 'Content-Type: application/json' \
+     -d '{"scenario": "evening_peak_spike", "doe_export_limit_kw": 2.0}'
+   ```
+
+3. Caller-supplied prices (half-hourly works too):
+
+   ```bash
+   curl -X POST localhost:8080/api/v1/p02/optimize \
+     -H 'Content-Type: application/json' \
+     -d '{"prices_aud_per_mwh": [40, 40, 520, 520], "interval_minutes": 30}'
+   ```
+
+4. Fault paths: an unknown scenario name is `404`; a price
+   outside −$1,000..$20,000/MWh, a misspelled field, or an
+   unreachable `min_final_soc_fraction` floor is `422` with the
+   reason and no schedule attached.
+
+The same flow runs from the showcase P02 tab (presets, custom
+inputs, chart), with the greedy browser sandbox when the gateway
+is cold or unreachable — and gateway `422`/`503` responses shown
+as-is, never masked by a sandbox schedule.
+
+### Runbook notes
+
+- **`422` on optimise:** caller error — validation (price band,
+  SoC-window consistency, unknown/misspelled fields, non-finite
+  numbers, >288 intervals) or proven infeasibility (terminal
+  floor unreachable). Nothing was relaxed; fix the request.
+- **`503` on optimise:** solver fault or a schedule that failed
+  post-solve verification. No schedule is attached, by design.
+  Retry once; if it persists, treat it as a gateway bug, not a
+  bad request.
+- **`404` on a scenario:** names are lookup keys
+  (`normal_day`, `evening_peak_spike`, `negative_midday`), never
+  file paths.
+- **Profit looks too good:** check the terminal-SoC setting
+  first — with `require_terminal_soc` off and no floor, the
+  horizon may drain starting energy that was never paid for.
+  Then check degradation: at $0/kWh the optimiser cycles on
+  spreads a real battery should sit out.
+- **Export above expectation:** the DOE ceiling is caller-stated
+  on this API. Omitting `doe_export_limit_kw` means uncapped
+  (hardware rating still applies); the authoritative envelope
+  is Project 01's publish path.
+- **Health checks:** probe `GET /health` on the public URL.
+- **Cost guardrails stay put:** `LLM_PROVIDER=sample` and
+  `AI_ALLOW_LIVE_CALLS=false` are unchanged by this project;
+  P02 itself makes no external calls at all.
+
+### Compliance / modelling map
+
+A faithful model of the concepts below, not an AEMO market
+participant system — see Honest limits.
+
+| Concept | Modelled behaviour | Evidence |
+| :--- | :--- | :--- |
+| 5-minute settlement (5MS) | 288 x 5-min intervals per day (48 x 30-min also accepted); prices in AUD/MWh as published for `NSW1` | `tests/test_p02_battery_optimizer.py` |
+| NSW1 spot arbitrage | Exact LP: revenue − charge cost − degradation, SoC dynamics with separate efficiencies | Hand-checked arithmetic + physical-limit sweep in the Day 1 tests |
+| DNSP DOE ceiling | Hard per-interval export cap; 0 kW backstop idles, ceiling can never raise export above the rating | DOE tests Days 1–3, fault-injection table |
+| Negative prices | Paid-to-charge intervals used; simultaneous charge/discharge netted out so dispatch stays physically executable | `tests/test_p02_fault_injection.py` |
+| Degradation-aware dispatch | Flat $/kWh-throughput wear cost; thin spreads and even a $15,000/MWh spike are sat out when wear exceeds revenue | Degradation-veto tests Days 1 and 3 |
+| Fault semantics | Validation/infeasibility `422`, unknown scenario `404`, solver fault `503`, no silently relaxed schedule | `tests/test_p02_router.py`, fault-injection tests |
+| Compute-only surface | No state change, no auth needed, disclosed in `/status`; gateway body cap / rate limiter still apply | Router tests, Day 4 UI guards |
+
+### Latency & cost notes
+
+A 288-interval solve is ~10 ms locally (above), so on a warm
+instance JSON serialisation of the 288-row schedule and gateway
+middleware dominate; on the scale-to-zero deployment the first
+request after idle pays the Cloud Run cold start, which is why
+the showcase falls back to its sandbox instead of blocking on
+it. Cost stays at the collection target: one scale-to-zero
+Cloud Run service (`min-instances=0`, `max-instances=1`), no
+database, no external calls, `$0/month` at demo traffic.
+
+### Honest limits (final)
+
+- Perfect foresight on supplied prices; no forecast, no live
+  AEMO feed, bundled profiles are illustrative shapes, not
+  recorded market data.
+- Spot energy arbitrage only: no FCAS, network tariffs, retail
+  margin, solar self-consumption value, or market fees.
+- Degradation is a flat throughput charge, not a cycle-depth or
+  calendar-ageing model; no binary charge/discharge selector
+  (netting keeps dispatch executable, a MILP could in contrived
+  zero-degradation corners do marginally better).
+- DOE ceiling is caller-stated, not read server-side from
+  Project 01's active envelope — that wiring is future
+  integration work, not claimed here.
+- No auth, deliberately: compute-only endpoints that change no
+  state. Anything state-changing belongs behind Project 01's
+  publish auth pattern.
+- Sandbox dispatch is greedy, not optimal (above); live numbers
+  are the exact LP.
+
+### Close-out
+
+Project 02 is complete: exact LP formulation, gateway router,
+fault-injection hardening and the interactive chart + sandbox
+are live, and `PROGRESS.md` moves the active step to Project 03
+Day 1 (SunSpec Modbus TCP inverter simulator & edge gateway —
+register map and binary/scale-factor codec).
+
+
 ## 5-Day Completion Plan
 - [x] **Day 1 (2026-12-18):** Linear program formulation (HiGHS) + bundled NSW1 sample datasets + unit tests
 - [x] **Day 2 (2026-12-19):** `GET /api/v1/p02/scenarios` and `POST /api/v1/p02/optimize` endpoints on the gateway + catalog update
 - [x] **Day 3 (2026-12-20):** Edge-case tests (negative prices, infeasible DOE, zero- vs high-degradation) and fault handling
 - [x] **Day 4 (2026-12-21):** Interactive price vs. SoC/dispatch chart in `docs/` with sandbox fallback
-- [ ] **Day 5:** Docs, benchmark notes, mark Project 02 complete in `PROGRESS.md`
+- [x] **Day 5 (2026-12-22):** Architecture diagram, benchmark notes, compliance map, runbook, and mark Project 02 complete in `PROGRESS.md`
