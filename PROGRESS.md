@@ -24,7 +24,7 @@ This file is maintained for daily commits alongside [`PROJECT_BLUEPRINT.md`](./P
 
 ## Phase B: Daily Commit Cadence (5 Days per Project)
 
-**Active Next Step:** **Project 03 — Day 2** (Day 1 register map & binary/scale-factor codec shipped 2026-12-23 — Models 101/103/123/124 point subset, chain-walking decoder, sentinel handling; next Day 2 edge safety interlock + FastAPI router under `/api/v1/p03`).
+**Active Next Step:** **Project 03 — Day 2** (**Project 03 — Day 1** register map & binary/scale-factor codec shipped 2026-12-23 — Models 101/103/123/124 point subset, chain-walking decoder, sentinel handling; next Day 2 edge safety interlock + FastAPI router under `/api/v1/p03`).
 
 | Project | Folder | Day 1 (Physics/Rules) | Day 2 (API Router) | Day 3 (Security/Faults) | Day 4 (UI + Sandbox) | Day 5 (Docs/Close) | Status |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
