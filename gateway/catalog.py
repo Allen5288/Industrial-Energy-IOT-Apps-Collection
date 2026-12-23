@@ -58,18 +58,19 @@ PROJECT_CATALOG: list[dict[str, Any]] = [
         "folder": "projects/03-sunspec-modbus-edge-gateway",
         "title": "SunSpec Modbus TCP Inverter Simulator & Edge Gateway",
         "summary": (
-            "SunSpec 101/103/124 holding register map encoder/decoder with hard edge safety "
+            "SunSpec 101/103/123/124 holding register map encoder/decoder with hard edge safety "
             "interlocks and store-and-forward offline telemetry buffering."
         ),
-        "status": "planned",
+        "status": "live",
         "prefix": "/api/v1/p03",
         "domain_tags": ["NSW Grid", "OT Protocol"],
-        "standards": ["SunSpec Modbus", "Models 101/103/124"],
+        "standards": ["SunSpec Modbus", "Models 101/103/123/124"],
         "sydney_employers": ["Utilities", "Solar/BESS OEMs", "Data Center BMS"],
         "endpoints": [
+            "GET /api/v1/p03/status",
             "GET /api/v1/p03/registers",
             "POST /api/v1/p03/registers/write",
-            "POST /api/v1/p03/uplink/toggle",
+            "POST /api/v1/p03/registers/reset",
         ],
     },
     {
