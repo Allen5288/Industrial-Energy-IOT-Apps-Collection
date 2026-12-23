@@ -53,8 +53,8 @@ def test_health_ready_root_and_catalog() -> None:
         assert cat.status_code == 200
         cat_body = cat.json()
         assert cat_body["total_projects"] == 10
-        assert cat_body["live_count"] == 3
-        assert cat_body["planned_count"] == 7
+        assert cat_body["live_count"] == 4
+        assert cat_body["planned_count"] == 6
         assert cat_body["cost_target_usd_month"] == 0.0
         ids = [p["id"] for p in cat_body["projects"]]
         assert ids == [f"p{i:02d}" for i in range(1, 11)]
