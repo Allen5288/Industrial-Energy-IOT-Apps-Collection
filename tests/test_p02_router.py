@@ -173,8 +173,8 @@ def test_catalog_readyz_and_health_include_p02() -> None:
         catalog = client.get("/api/v1/catalog")
         assert catalog.status_code == 200
         body = catalog.json()
-        assert body["live_count"] == 3
-        assert body["planned_count"] == 7
+        assert body["live_count"] == 4
+        assert body["planned_count"] == 6
         p02 = next(item for item in body["projects"] if item["id"] == "p02")
         assert p02["status"] == "live"
         assert "POST /api/v1/p02/optimize" in p02["endpoints"]
