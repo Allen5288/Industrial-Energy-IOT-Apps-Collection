@@ -1,10 +1,9 @@
 """Pydantic contracts for Project 03: SunSpec Modbus edge gateway.
 
-Day 1 is the register map and codec only: these models describe one
-simulated inverter/storage snapshot in engineering units, plus the
-decoded view of a raw holding-register map. The FastAPI router and
-the write safety interlock arrive on Day 2, so nothing here accepts
-a register write yet.
+These models describe one simulated inverter/storage snapshot in
+engineering units, the decoded view of a raw holding-register map,
+and (Day 2) one attempted register write plus the interlock's
+decision on it.
 """
 
 from __future__ import annotations
@@ -58,7 +57,7 @@ class ControlSnapshot(BaseModel):
     """Model 123 immediate-control setpoints, in engineering units.
 
     The bounds here are the contract for a well-formed snapshot. They
-    are not the Day 2 safety interlock: rejecting a hostile or
+    are not the safety interlock: rejecting a hostile or
     out-of-bounds *write* at the edge is a separate check that runs
     before any value reaches a register.
     """
@@ -178,3 +177,63 @@ class DecodedRegisterMap(BaseModel):
             if decoded.name == name:
                 return decoded
         raise KeyError(f"No decoded point named {name!r} in this map")
+
+
+class RegisterWriteRequest(BaseModel):
+    """One attempted register write, in engineering units (Day 2).
+
+    ``value`` is what the caller wants the point to mean (80 means
+    80 %, not raw 80). ``scale_factor`` is optional and defensive: a
+    caller that computed a raw word itself can state the SF it
+    assumed, and the interlock rejects the write if that SF is not
+    the one in the device map — the classic 10x curtailment bug,
+    where raw 80 at SF -1 means 8 %, not 80 %.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    point: str = Field(min_length=1, max_length=64, description="SunSpec point name")
+    value: float = Field(allow_inf_nan=False, description="Engineering-unit value")
+    scale_factor: int | None = Field(
+        default=None,
+        ge=-10,
+        le=10,
+        description="SF the caller assumed; must match the device map",
+    )
+
+
+class WriteDecision(BaseModel):
+    """The interlock's verdict on one write attempt.
+
+    A rejection is a decision, not an exception: ``accepted`` is
+    False, ``reasons`` says exactly which rule fired, and
+    ``applied_value``/``raw_words`` are empty because nothing was
+    written. The caller can always compare ``previous_value`` with a
+    fresh register read to prove a rejected write changed nothing.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    point: str
+    accepted: bool
+    requested_value: float
+    previous_value: float | None = None
+    applied_value: float | None = None
+    unit: str = ""
+    scale_factor: int | None = None
+    raw_words: list[int] = Field(default_factory=list)
+    raw_hex: str | None = None
+    reasons: list[str] = Field(default_factory=list)
+
+
+class RegistersResponse(BaseModel):
+    """Decoded register map plus what the interlock will accept."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project: str
+    base_address: int
+    blocks: list[ModelBlock]
+    points: list[DecodedPoint]
+    writable_points: list[str]
+    interlock_policy: dict[str, str]
