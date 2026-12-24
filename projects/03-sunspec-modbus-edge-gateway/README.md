@@ -1,9 +1,8 @@
 # Project 03 — SunSpec Modbus TCP Inverter Simulator & Edge Gateway
 
-> **Status:** Day 1 of 5 complete (register map + binary/scale-factor
-> codec). The FastAPI router and write safety interlock land on Day 2,
-> so there is no `/api/v1/p03` endpoint yet and the root catalog still
-> lists this project as Planned.
+> **Status:** Day 2 of 5 complete (register map + codec, edge safety
+> interlock + FastAPI router under `/api/v1/p03`). Offline
+> store-and-forward is Day 3, so there is no uplink endpoint yet.
 >
 > **Standards:** SunSpec Modbus integer models 101/103 (inverter),
 > 123 (immediate controls) and 124 (basic storage), holding registers.
@@ -123,11 +122,57 @@ Note `W` and `Hz` share raw `0x1388` and mean entirely different
 things once their scale factors are applied. That is the whole
 lesson of the integer-plus-SF profile in one row pair.
 
+## Day 2 — edge safety interlock + router
+
+`router.py` mounts the codec on the shared gateway (loaded by
+`gateway/loader.py`, included in `gateway/main.py`, listed live in
+the catalog), and `engine.evaluate_register_write` is the only path
+from a caller to a writable register:
+
+- `GET /api/v1/p03/status` — models, writable points, endpoints.
+- `GET /api/v1/p03/registers` — decoded map (raw words, hex, scale
+  factor, engineering value per point) plus the interlock policy.
+- `POST /api/v1/p03/registers/write` — one write attempt, in
+  engineering units: `{"point": "WMaxLimPct", "value": 80.0}`.
+- `POST /api/v1/p03/registers/reset` — restore the default simulated
+  device. State is one in-memory device per gateway process; a cold
+  start resets it, and no write can reach real plant.
+
+The interlock is deterministic and total — every attempt gets a
+decision with reasons, in this check order:
+
+1. **Writable points only.** Model 123/124 RW points
+   (`WMaxLimPct`, `WMaxLim_Ena`, `OutPFSet`, `OutPFSet_Ena`,
+   `WChaMax`, `MinRsvPct`). Telemetry (`W`, `Hz`, `ChaState`, ...)
+   and scale-factor registers are read-only; an unknown point name
+   is a 404, a malformed body a 422.
+2. **Scale-factor agreement.** A caller may state the SF it assumed;
+   if it is not the SF in the device map the write is rejected.
+   Raw 80 at SF -2 is 0.80 %, not 80 % — that mismatch is the
+   classic 10x/100x curtailment bug, so it is checked before value.
+3. **Safe bands, tighter than the snapshot contract:**
+   `WMaxLimPct` 0–100 %; `OutPFSet` magnitude 0.8–1.0, never zero;
+   `WChaMax` at most the 5,000 W device rating; `MinRsvPct`
+   10–90 % so the battery never discharges past its 10 % reserve
+   floor; enable points accept exactly 0 or 1.
+4. **Encodability.** The value must encode at the device SF without
+   overflow or sentinel collision, and the whole updated snapshot
+   is re-validated before it replaces the current one.
+
+A rejected write returns HTTP 200 with `accepted: false`, every
+rule that fired, and no raw words — and changes nothing, which the
+tests prove by reading the map back after each rejection. An
+accepted write reports the raw words actually encoded (80.00 % at
+SF -2 is raw 8000, `0x1F40`) and is visible on the next read.
+Rejection-as-decision rather than an exception is deliberate: the
+caller asked the edge a safety question and gets a safety answer it
+can log, not a transport error it might retry blindly.
+
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/test_p03_sunspec_modbus.py -v
+pytest tests/test_p03_sunspec_modbus.py tests/test_p03_interlock_router.py -v
 ruff check .
 python -m gateway.ai.eval_suite --strict
 ```
@@ -135,14 +180,14 @@ python -m gateway.ai.eval_suite --strict
 Gateway health probing is `GET /health`. Cost guardrails are
 unchanged and untouched by this project: `LLM_PROVIDER=sample`,
 `AI_ALLOW_LIVE_CALLS=false`, no cost-cap changes, no external calls
-— the codec is deterministic arithmetic with no network or model
-involvement, and it stays that way when the write interlock arrives.
+— the codec and interlock are deterministic arithmetic with no
+network or model involvement.
 
 ## 5-day plan
 
 - [x] **Day 1:** SunSpec register map + binary/scale-factor codec
   (`models.py`, `engine.py`, unit tests).
-- [ ] **Day 2:** Edge safety interlock + FastAPI router
+- [x] **Day 2:** Edge safety interlock + FastAPI router
   (`GET /api/v1/p03/registers`, `POST /api/v1/p03/registers/write`
   rejecting out-of-bounds writes such as `WMaxLimPct > 100 %`),
   gateway wiring and catalog status.
@@ -152,7 +197,7 @@ involvement, and it stays that way when the write interlock arrives.
   with Browser Sandbox fallback.
 - [ ] **Day 5:** Docs, architecture, benchmarks and case close.
 
-## Honest limits (Day 1)
+## Honest limits (Day 2)
 
 - **Simulator subset, not a certified SunSpec device.** Only the
   points in the table are modelled; line-to-line voltages, VA/VAr,
@@ -166,11 +211,13 @@ involvement, and it stays that way when the write interlock arrives.
   bytes; there is no socket, unit-ID handling, function-code
   framing, exception responses or read-size chunking. "TCP" in the
   title is where Days 2–3 take it, via the gateway API first.
-- **No write path, so no interlock yet.** `models.py` bounds a
-  well-formed snapshot (for example `WMaxLimPct` within 0–100 %),
-  but nothing accepts a register write on Day 1. Rejecting a
-  hostile write at the edge — and proving a rejected write changed
-  nothing — is Day 2/Day 3 work, deliberately not claimed here.
+- **Interlock bands are simulator policy, not a grid code.** The
+  0.8 PF floor, 5,000 W rating and 10 % reserve floor are stated,
+  tested choices for this device model. A real deployment takes
+  its bands from the connection agreement and the manufacturer's
+  map, and adds authentication/authorisation in front of the write
+  endpoint — this demo gateway has neither, so it must never be
+  wired to real plant. Adversarial write fuzzing is Day 3.
 - **Balanced-phase assumption** on Model 103 (B/C mirror A), and
   power scale factors are chosen by the simulator at encode time.
   A real device fixes its SFs; the decoder's job, tested here, is

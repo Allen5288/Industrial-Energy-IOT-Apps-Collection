@@ -23,7 +23,8 @@ reads the SF register beside the value, and treats the SunSpec
 not-implemented sentinels (``0xFFFF`` unsigned, ``0x8000`` signed)
 as "no value" instead of scaling them into plausible nonsense.
 
-Scope for Day 1: a curated subset of points (the ones the edge
+Scope: Day 1 codec plus the Day 2 write interlock at the end of
+this module. Day 1 scope was: a curated subset of points (the ones the edge
 gateway will read and, from Day 2, guard writes to), encoded into a
 simulated map and decoded back. There is no Modbus TCP socket, no
 Common Model (1) identity strings, and no write path yet; the safety
@@ -40,6 +41,7 @@ from .models import (
     DecodedRegisterMap,
     DeviceSnapshot,
     ModelBlock,
+    WriteDecision,
 )
 
 BASE_ADDRESS = 40_000
@@ -447,3 +449,177 @@ def bytes_to_registers(payload: bytes) -> list[int]:
         int.from_bytes(payload[index : index + 2], "big")
         for index in range(0, len(payload), 2)
     ]
+
+
+# --- Day 2: edge safety interlock -------------------------------------
+#
+# The interlock is the only path from a caller to a writable register.
+# It is deterministic and total: every attempt gets a decision with
+# reasons, a rejected attempt returns the snapshot untouched, and an
+# accepted attempt is re-validated as a whole DeviceSnapshot before
+# it is handed back. Rules, in check order:
+#   1. the point must exist and be RW (telemetry is read-only, and
+#      scale-factor registers are never writable by a caller);
+#   2. a caller-stated scale factor must match the device map;
+#   3. the engineering value must sit inside the point's safe band;
+#   4. cross-field guards (reserve floor, rated charge power);
+#   5. the value must encode without overflow or sentinel collision.
+
+RATED_POWER_W = 5_000.0
+MIN_RESERVE_PCT = 10.0
+MAX_RESERVE_PCT = 90.0
+MIN_POWER_FACTOR_MAGNITUDE = 0.8
+
+# Safe engineering bands per writable point. These are tighter than
+# the snapshot contract on purpose: a snapshot describes a device,
+# the interlock decides what a remote caller may ask it to do.
+_WRITE_BANDS: dict[str, tuple[float, float, str]] = {
+    "WMaxLimPct": (0.0, 100.0, "power limit must be within 0-100 % of rated power"),
+    "WMaxLim_Ena": (0.0, 1.0, "enable points accept exactly 0 or 1"),
+    "OutPFSet": (-1.0, 1.0, "power factor setpoint must be within -1..1"),
+    "OutPFSet_Ena": (0.0, 1.0, "enable points accept exactly 0 or 1"),
+    "WChaMax": (0.0, RATED_POWER_W, "charge power must not exceed the 5000 W rating"),
+    "MinRsvPct": (
+        MIN_RESERVE_PCT,
+        MAX_RESERVE_PCT,
+        "reserve floor must stay within 10-90 % SoC",
+    ),
+}
+
+INTERLOCK_POLICY: dict[str, str] = {
+    "writable": "Model 123/124 RW points only; telemetry and SF registers are read-only",
+    "WMaxLimPct": "0-100 % of rated power",
+    "OutPFSet": "magnitude 0.8-1.0, never zero",
+    "WChaMax": "0-5000 W (device rating)",
+    "MinRsvPct": "10-90 % SoC (never discharge below the 10 % reserve floor)",
+    "scale_factor": "a caller-stated SF must match the device map or the write is rejected",
+    "rejection": "nothing is written; the decision lists every rule that fired",
+}
+
+
+def writable_point_names() -> list[str]:
+    """RW point names in register-map order."""
+    return [point.name for point in REGISTER_MAP if point.access == "RW"]
+
+
+def _point_def(name: str) -> RegisterDef | None:
+    for point in REGISTER_MAP:
+        if point.name == name:
+            return point
+    return None
+
+
+def _device_scale_factor(point: RegisterDef, value: float) -> int | None:
+    """SF the simulated device carries for ``point`` at ``value``."""
+    if point.scale_factor_offset is None:
+        return None
+    if point.default_scale_factor is not None:
+        return point.default_scale_factor
+    return choose_scale_factor(value, point.point_type)
+
+
+def evaluate_register_write(
+    snapshot: DeviceSnapshot,
+    point_name: str,
+    value: float,
+    scale_factor: int | None = None,
+):
+    """Run one write attempt through the interlock.
+
+    Returns ``(decision, snapshot)``: on acceptance the second item
+    is a new, fully re-validated snapshot with the write applied; on
+    rejection it is the original snapshot object, unchanged. Raises
+    ``KeyError`` only for a point name that does not exist at all —
+    the router turns that into a 404, while every known-point
+    refusal is a 200 decision with ``accepted=False``.
+    """
+    point = _point_def(point_name)
+    if point is None:
+        raise KeyError(f"Unknown SunSpec point {point_name!r}")
+    current = decode_register_map(build_register_map(snapshot)).point(point_name)
+    reasons: list[str] = []
+
+    if point.access != "RW":
+        reasons.append(
+            f"{point_name} is read-only telemetry; the interlock never writes it"
+        )
+    device_sf = None
+    if point.access == "RW":
+        try:
+            device_sf = _device_scale_factor(point, value)
+        except ValueError:
+            device_sf = None
+        if scale_factor is not None and scale_factor != device_sf:
+            reasons.append(
+                f"scale factor mismatch: caller assumed SF {scale_factor} but the "
+                f"device map carries SF {device_sf}; writing anyway would scale "
+                "the value by the wrong power of ten"
+            )
+        low, high, band_reason = _WRITE_BANDS[point_name]
+        if not low <= value <= high:
+            reasons.append(f"{point_name}={value} rejected: {band_reason}")
+        if point_name in ("WMaxLim_Ena", "OutPFSet_Ena") and value not in (0.0, 1.0):
+            reasons.append(f"{point_name}={value} rejected: enable points accept exactly 0 or 1")
+        if point_name == "OutPFSet" and abs(value) < MIN_POWER_FACTOR_MAGNITUDE:
+            reasons.append(
+                f"OutPFSet={value} rejected: magnitude must be at least "
+                f"{MIN_POWER_FACTOR_MAGNITUDE} (a near-zero PF setpoint is a "
+                "wiring/configuration error, not a dispatch instruction)"
+            )
+        if point_name == "MinRsvPct" and value < MIN_RESERVE_PCT:
+            reasons.append(
+                "MinRsvPct below 10 % would let the battery discharge past "
+                "its reserve floor"
+            )
+
+    if not reasons:
+        try:
+            encode_words(value, device_sf or 0, point.point_type)
+        except ValueError as exc:
+            reasons.append(f"{point_name}={value} cannot be encoded: {exc}")
+
+    if reasons:
+        return (
+            WriteDecision(
+                point=point_name,
+                accepted=False,
+                requested_value=value,
+                previous_value=current.value,
+                unit=point.unit,
+                scale_factor=device_sf,
+                reasons=reasons,
+            ),
+            snapshot,
+        )
+
+    updated = snapshot.model_copy(deep=True)
+    if point_name == "WMaxLimPct":
+        updated.controls.power_limit_pct = value
+    elif point_name == "WMaxLim_Ena":
+        updated.controls.power_limit_enabled = bool(value)
+    elif point_name == "OutPFSet":
+        updated.controls.power_factor_setpoint = value
+    elif point_name == "OutPFSet_Ena":
+        updated.controls.power_factor_enabled = bool(value)
+    elif point_name == "WChaMax":
+        updated.storage.max_charge_power_w = value
+    elif point_name == "MinRsvPct":
+        updated.storage.min_reserve_pct = value
+    # Re-validate the whole device, not just the field that changed.
+    updated = DeviceSnapshot.model_validate(updated.model_dump())
+    applied = decode_register_map(build_register_map(updated)).point(point_name)
+    return (
+        WriteDecision(
+            point=point_name,
+            accepted=True,
+            requested_value=value,
+            previous_value=current.value,
+            applied_value=applied.value,
+            unit=point.unit,
+            scale_factor=applied.scale_factor,
+            raw_words=applied.raw_words,
+            raw_hex=applied.raw_hex,
+            reasons=[f"{point_name} accepted and encoded at SF {applied.scale_factor}"],
+        ),
+        updated,
+    )

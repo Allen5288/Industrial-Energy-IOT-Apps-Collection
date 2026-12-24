@@ -153,8 +153,8 @@ const SANDBOX_CATALOG = {
   service: "industrial-energy-iot-gateway",
   version: "0.1.0",
   total_projects: 10,
-  live_count: 3,
-  planned_count: 7,
+  live_count: 4,
+  planned_count: 6,
   cost_target_usd_month: 0.0,
   projects: [
     {
@@ -184,10 +184,10 @@ const SANDBOX_CATALOG = {
       number: "03",
       title: "SunSpec Modbus TCP Inverter Simulator & Edge Gateway",
       summary: "SunSpec 101/103/124 register map codec with hard edge safety interlocks and offline store-and-forward buffering.",
-      status: "planned",
+      status: "live",
       prefix: "/api/v1/p03",
       domain_tags: ["NSW Grid", "OT Protocol"],
-      standards: ["SunSpec Modbus", "Models 101/103/124"],
+      standards: ["SunSpec Modbus", "Models 101/103/123/124"],
       sydney_employers: ["Utilities", "Solar/BESS OEMs", "Data Center BMS"]
     },
     {
