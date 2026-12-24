@@ -24,13 +24,13 @@ This file is maintained for daily commits alongside [`PROJECT_BLUEPRINT.md`](./P
 
 ## Phase B: Daily Commit Cadence (5 Days per Project)
 
-**Active Next Step:** **Project 03 — Day 3** (**Project 03 — Day 2** edge safety interlock + FastAPI router under `/api/v1/p03` shipped 2026-12-24 — RW-only writes, safe bands, scale-factor-mismatch rejection, rejected writes change nothing; **Project 03 — Day 1** register map & binary/scale-factor codec shipped 2026-12-23; next Day 3 offline store-and-forward buffer + invalid-write rejection tests).
+**Active Next Step:** **Project 03 — Day 4** (**Project 03 — Day 3** offline store-and-forward buffer + invalid-write rejection tests shipped 2026-12-25 — bounded FIFO, message_id dedupe incl. after flush, TTL expiry (commands 300 s, telemetry 3600 s), telemetry yields before commands at capacity, `POST /api/v1/p03/uplink/toggle` flushes in order; Project 03 — Day 2 edge safety interlock + FastAPI router shipped 2026-12-24; **Project 03 — Day 1** register map & binary/scale-factor codec shipped 2026-12-23; next Day 4 live register table + write-tester UI in `docs/`).
 
 | Project | Folder | Day 1 (Physics/Rules) | Day 2 (API Router) | Day 3 (Security/Faults) | Day 4 (UI + Sandbox) | Day 5 (Docs/Close) | Status |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **01** | `01-csip-aus-doe-enforcer` | `[x]` (Stub) | `[x]` (`/doe/publish`) | `[x]` (Fault injection) | `[x]` (Slider + visualizer) | `[x]` (Docs + compliance) | Complete |
 | **02** | `02-aemo-nsw1-battery-optimizer` | `[x]` (LP + datasets) | `[x]` (`/scenarios` + `/optimize`) | `[x]` (Fault injection) | `[x]` (Chart + sandbox) | `[x]` (Docs + benchmarks) | Complete |
-| **03** | `03-sunspec-modbus-edge-gateway` | `[x]` (Register map + codec) | `[x]` (Interlock + router) | `[ ]` | `[ ]` | `[ ]` | In progress |
+| **03** | `03-sunspec-modbus-edge-gateway` | `[x]` (Register map + codec) | `[x]` (Interlock + router) | `[x]` (Store-and-forward) | `[ ]` | `[ ]` | In progress |
 | **04** | `04-iec62443-purdue-firewall-lab` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
 | **05** | `05-ot-physics-anomaly-detector` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |
 | **06** | `06-datacenter-epms-pue-twin` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | `[ ]` | Planned |

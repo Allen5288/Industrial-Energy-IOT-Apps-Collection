@@ -64,8 +64,8 @@ def test_status_registers_and_catalog_include_p03() -> None:
         p03 = next(item for item in catalog["projects"] if item["id"] == "p03")
         assert p03["status"] == "live"
         assert "POST /api/v1/p03/registers/write" in p03["endpoints"]
-        # Day 3 has not landed: no uplink endpoint is advertised yet.
-        assert not any("uplink" in endpoint for endpoint in p03["endpoints"])
+        # Day 3 landed: the uplink endpoint is advertised.
+        assert "POST /api/v1/p03/uplink/toggle" in p03["endpoints"]
 
 
 def test_accepted_write_is_encoded_and_read_back() -> None:

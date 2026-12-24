@@ -1,8 +1,8 @@
 # Project 03 — SunSpec Modbus TCP Inverter Simulator & Edge Gateway
 
-> **Status:** Day 2 of 5 complete (register map + codec, edge safety
-> interlock + FastAPI router under `/api/v1/p03`). Offline
-> store-and-forward is Day 3, so there is no uplink endpoint yet.
+> **Status:** Day 3 of 5 complete (register map + codec, edge safety
+> interlock + FastAPI router, offline store-and-forward buffer
+> under `/api/v1/p03`). The register-table UI is Day 4.
 >
 > **Standards:** SunSpec Modbus integer models 101/103 (inverter),
 > 123 (immediate controls) and 124 (basic storage), holding registers.
@@ -168,11 +168,48 @@ Rejection-as-decision rather than an exception is deliberate: the
 caller asked the edge a safety question and gets a safety answer it
 can log, not a transport error it might retry blindly.
 
+## Day 3 — offline store-and-forward buffer
+
+`buffer.py` is the queue an edge gateway needs when its cloud uplink
+drops: the inverter keeps producing telemetry and setpoints keep
+arriving, so the choice is drop everything, buffer without bound,
+or buffer within stated limits and account for every refusal. This
+is the third, pure and deterministic (callers pass the time in):
+
+- **Bounded FIFO, capacity 128.** At capacity the oldest *telemetry*
+  message is dropped and counted. A command is never silently
+  dropped to make room: a buffer full of commands refuses the new
+  arrival visibly, because a refused command the operator can see
+  beats a vanished one they cannot.
+- **Dedupe by `message_id`**, the caller's idempotency key — before
+  *and after* flush, so a retry after a lost acknowledgement cannot
+  replay a command.
+- **TTL expiry drops, never delivers.** Telemetry defaults to
+  3600 s, commands to 300 s: a curtailment setpoint queued an hour
+  ago is history, not an instruction, and flushing it on reconnect
+  would actuate the plant on stale intent. Expiry is pruned before
+  overflow eviction, so stale messages never evict fresh ones.
+- **Every drop and refusal is counted** (`GET /api/v1/p03/uplink`
+  stats); nothing disappears silently.
+
+Router wiring: `POST /api/v1/p03/uplink/toggle` with
+`{"online": false}` simulates an outage and `{"online": true}`
+restores it and flushes survivors in enqueue order.
+`POST /api/v1/p03/uplink/messages` offers one telemetry/command
+message — delivered immediately while online (still deduped on
+retry), buffered while offline. An accepted register write while
+offline is buffered as a command message so the outage record shows
+what the edge applied locally; a rejected write buffers nothing.
+Day 3 also adds invalid-write rejection tests: read-only telemetry
+and scale-factor registers, scale-factor mismatch, PF floor,
+charge-power rating, reserve band and enable values, each proven to
+change nothing by reading the map back.
+
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/test_p03_sunspec_modbus.py tests/test_p03_interlock_router.py -v
+pytest tests/test_p03_sunspec_modbus.py tests/test_p03_interlock_router.py tests/test_p03_store_forward.py -v
 ruff check .
 python -m gateway.ai.eval_suite --strict
 ```
@@ -180,8 +217,8 @@ python -m gateway.ai.eval_suite --strict
 Gateway health probing is `GET /health`. Cost guardrails are
 unchanged and untouched by this project: `LLM_PROVIDER=sample`,
 `AI_ALLOW_LIVE_CALLS=false`, no cost-cap changes, no external calls
-— the codec and interlock are deterministic arithmetic with no
-network or model involvement.
+— the codec, interlock and buffer are deterministic arithmetic
+with no network or model involvement.
 
 ## 5-day plan
 
@@ -191,13 +228,14 @@ network or model involvement.
   (`GET /api/v1/p03/registers`, `POST /api/v1/p03/registers/write`
   rejecting out-of-bounds writes such as `WMaxLimPct > 100 %`),
   gateway wiring and catalog status.
-- [ ] **Day 3:** Offline store-and-forward buffer
-  (`POST /api/v1/p03/uplink/toggle`) + invalid-write rejection tests.
+- [x] **Day 3:** Offline store-and-forward buffer
+  (`POST /api/v1/p03/uplink/toggle`, bounded/deduped/expiring)
+  + invalid-write rejection tests.
 - [ ] **Day 4:** Live register table + write-tester UI in `docs/`
   with Browser Sandbox fallback.
 - [ ] **Day 5:** Docs, architecture, benchmarks and case close.
 
-## Honest limits (Day 2)
+## Honest limits (Day 3)
 
 - **Simulator subset, not a certified SunSpec device.** Only the
   points in the table are modelled; line-to-line voltages, VA/VAr,
@@ -217,7 +255,12 @@ network or model involvement.
   its bands from the connection agreement and the manufacturer's
   map, and adds authentication/authorisation in front of the write
   endpoint — this demo gateway has neither, so it must never be
-  wired to real plant. Adversarial write fuzzing is Day 3.
+  wired to real plant.
+- **Buffer is in-memory only.** A process restart (or Cloud Run
+  cold start) loses buffered messages and the dedupe ledger. A
+  production edge gateway persists the queue to local disk with
+  fsync before acknowledging, caps payload size, and signs or
+  authenticates messages; none of that is claimed here.
 - **Balanced-phase assumption** on Model 103 (B/C mirror A), and
   power scale factors are chosen by the simulator at encode time.
   A real device fixes its SFs; the decoder's job, tested here, is

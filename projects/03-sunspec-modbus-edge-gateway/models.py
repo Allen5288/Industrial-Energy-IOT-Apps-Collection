@@ -3,7 +3,7 @@
 These models describe one simulated inverter/storage snapshot in
 engineering units, the decoded view of a raw holding-register map,
 and (Day 2) one attempted register write plus the interlock's
-decision on it.
+decision on it, and (Day 3) the uplink/store-and-forward contracts.
 """
 
 from __future__ import annotations
@@ -237,3 +237,66 @@ class RegistersResponse(BaseModel):
     points: list[DecodedPoint]
     writable_points: list[str]
     interlock_policy: dict[str, str]
+
+
+class UplinkToggleRequest(BaseModel):
+    """Simulate the cloud uplink going down or coming back (Day 3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    online: bool = Field(description="True restores the uplink and flushes")
+
+
+class TelemetryEnqueueRequest(BaseModel):
+    """One telemetry or command message offered to the uplink.
+
+    ``message_id`` is the caller's idempotency key: resending the
+    same id is a duplicate, never a second delivery. ``ttl_seconds``
+    bounds how long a buffered message stays worth delivering;
+    commands default to a far shorter TTL than telemetry because a
+    stale setpoint must expire rather than actuate on reconnect.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    message_id: str = Field(min_length=1, max_length=128)
+    kind: str = Field(default="telemetry", pattern="^(telemetry|command)$")
+    payload: dict[str, float | str | bool | None] = Field(default_factory=dict)
+    ttl_seconds: float | None = Field(default=None, gt=0.0, le=86_400.0)
+
+
+class BufferedMessageOut(BaseModel):
+    """One buffered message as delivered on flush."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message_id: str
+    kind: str
+    sequence: int
+    enqueued_at: float
+    expires_at: float
+    payload: dict
+
+
+class UplinkStatusResponse(BaseModel):
+    """Uplink state, buffer counters, and (on reconnect) the flush."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    online: bool
+    stats: dict[str, int]
+    flushed: list[BufferedMessageOut] = Field(default_factory=list)
+    expired_dropped_on_flush: int = 0
+
+
+class EnqueueResponse(BaseModel):
+    """Whether a message was delivered, buffered, or refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message_id: str
+    accepted: bool
+    delivered_immediately: bool
+    sequence: int | None = None
+    depth: int
+    reason: str
