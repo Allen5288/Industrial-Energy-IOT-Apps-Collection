@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+
 from gateway import main as gateway_main
 from gateway import middleware
 
