@@ -1,8 +1,9 @@
 # Project 03 — SunSpec Modbus TCP Inverter Simulator & Edge Gateway
 
-> **Status:** Day 3 of 5 complete (register map + codec, edge safety
+> **Status:** Day 4 of 5 complete (register map + codec, edge safety
 > interlock + FastAPI router, offline store-and-forward buffer
-> under `/api/v1/p03`). The register-table UI is Day 4.
+> under `/api/v1/p03`, live register table + write-tester UI in
+> `docs/`). Docs and case close are Day 5.
 >
 > **Standards:** SunSpec Modbus integer models 101/103 (inverter),
 > 123 (immediate controls) and 124 (basic storage), holding registers.
@@ -205,11 +206,44 @@ and scale-factor registers, scale-factor mismatch, PF floor,
 charge-power rating, reserve band and enable values, each proven to
 change nothing by reading the map back.
 
+## Day 4 — live register table + write-tester UI
+
+The showcase workbench (`docs/index.html`, `docs/app.js`,
+`docs/styles.css`) gains a **P03: SunSpec Modbus Gateway** tab:
+
+- **Live register table** — every modelled point with model,
+  address, raw hex words, the scale factor read from the map, the
+  decoded engineering value (`raw x 10 ** SF`) and R/RW access;
+  writable Model 123/124 rows are highlighted. KPI tiles surface
+  AC power `W`, the `WMaxLimPct` limit (and whether it is enabled)
+  and battery `ChaState` SoC.
+- **Write tester** — pick a point, enter an engineering-unit
+  value and optionally the scale factor you assumed, then attempt
+  the write through the interlock (`POST /api/v1/p03/registers/write`).
+  Presets cover the demo story: curtail to 80 %, try 150 %
+  (rejected), an SF mismatch (rejected), a 5 % reserve floor
+  (rejected), a 0.95 PF setpoint, and writing read-only telemetry
+  `W` (rejected). After every attempt the table is read back, so a
+  rejection visibly changed nothing and an acceptance shows the
+  stored, quantised value plus the raw words encoded.
+- **Uplink outage toggle** — `POST /api/v1/p03/uplink/toggle`
+  simulates the Day 3 outage from the UI: accepted writes while
+  offline are buffered as command messages (depth/counters shown),
+  restoring the uplink flushes them, and a rejected write buffers
+  nothing. Reset restores the default simulated device.
+- **Browser Sandbox fallback** — with no gateway connected, the
+  tab mirrors the same default register map, addresses, scale
+  factors and interlock bands client-side and labels itself as
+  such. It is a simulation of the simulated device, in that tab
+  only; no write can reach real plant. A gateway 404/422 is shown
+  as-is, never replaced by a sandbox decision, and a network
+  failure falls back to the sandbox with a visible notice.
+
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/test_p03_sunspec_modbus.py tests/test_p03_interlock_router.py tests/test_p03_store_forward.py -v
+pytest tests/test_p03_sunspec_modbus.py tests/test_p03_interlock_router.py tests/test_p03_store_forward.py tests/test_p03_showcase_ui.py -v
 ruff check .
 python -m gateway.ai.eval_suite --strict
 ```
@@ -231,11 +265,11 @@ with no network or model involvement.
 - [x] **Day 3:** Offline store-and-forward buffer
   (`POST /api/v1/p03/uplink/toggle`, bounded/deduped/expiring)
   + invalid-write rejection tests.
-- [ ] **Day 4:** Live register table + write-tester UI in `docs/`
+- [x] **Day 4:** Live register table + write-tester UI in `docs/`
   with Browser Sandbox fallback.
 - [ ] **Day 5:** Docs, architecture, benchmarks and case close.
 
-## Honest limits (Day 3)
+## Honest limits (Day 4)
 
 - **Simulator subset, not a certified SunSpec device.** Only the
   points in the table are modelled; line-to-line voltages, VA/VAr,
@@ -267,3 +301,8 @@ with no network or model involvement.
   to use whatever SF the map actually carries.
 - **Quantisation is real.** Encoding rounds to register resolution;
   a value read back is the stored value, not the original float.
+- **The sandbox is a mirror, not the engine.** The Browser Sandbox
+  copy of the map and bands in `docs/app.js` is hand-maintained
+  against `engine.py`; guard tests pin the points, bands and
+  endpoints, but the live gateway remains the source of truth and
+  the UI says which one answered.
