@@ -88,7 +88,7 @@
     <div class="sec-head">
       <div>
         <h2>Interactive OT &amp; AI Operations Workbench</h2>
-        <p>Test the cost-controlled AI Ops Copilot, evaluate Project 01 CSIP-AUS Dynamic Operating Envelopes, optimise Project 02 NSW1 battery dispatch against spot prices, and probe gateway endpoints directly.</p>
+        <p>Test the cost-controlled AI Ops Copilot, evaluate Project 01 CSIP-AUS Dynamic Operating Envelopes, optimise Project 02 NSW1 battery dispatch against spot prices, inspect Project 03 SunSpec registers and test interlock writes, and probe gateway endpoints directly.</p>
       </div>
     </div>
 
@@ -97,6 +97,7 @@
         <button type="button" role="tab" id="tab-ai" aria-selected="true" tabindex="0" data-panel="panel-ai">AI Ops Copilot (Cost Controlled)</button>
         <button type="button" role="tab" id="tab-p01" aria-selected="false" tabindex="-1" data-panel="panel-p01">P01: CSIP-AUS DOE Enforcer</button>
         <button type="button" role="tab" id="tab-p02" aria-selected="false" tabindex="-1" data-panel="panel-p02">P02: NSW1 Battery Optimizer</button>
+        <button type="button" role="tab" id="tab-p03" aria-selected="false" tabindex="-1" data-panel="panel-p03">P03: SunSpec Modbus Gateway</button>
         <button type="button" role="tab" id="tab-api" aria-selected="false" tabindex="-1" data-panel="panel-api">Gateway Health &amp; API Tester</button>
       </div>
     </div>
@@ -450,7 +451,104 @@
       </div>
     </div>
 
-    <!-- Tab 4: Gateway Health & API Tester -->
+    <!-- Tab 4: P03 SunSpec Modbus Edge Gateway -->
+    <div role="tabpanel" id="panel-p03" aria-labelledby="tab-p03" hidden>
+      <div class="panel-shell">
+        <div class="panel-head">
+          <strong>P03 — SunSpec Modbus TCP Inverter Simulator &amp; Edge Gateway</strong>
+          <span id="p03ModeChip">Live register table · interlock write tester · simulated device only</span>
+        </div>
+        <div class="panel-body">
+          <div class="lab-grid">
+            <div class="form-box">
+              <div class="preset-row" role="group" aria-label="SunSpec write-tester scenarios">
+                <button class="btn sm" type="button" data-p03-preset="curtail">Curtail to 80%</button>
+                <button class="btn sm" type="button" data-p03-preset="overlimit">Try 150% (rejected)</button>
+                <button class="btn sm" type="button" data-p03-preset="sfmismatch">SF mismatch (rejected)</button>
+                <button class="btn sm" type="button" data-p03-preset="reserve">Reserve floor 5% (rejected)</button>
+                <button class="btn sm" type="button" data-p03-preset="pf">PF setpoint 0.95</button>
+                <button class="btn sm" type="button" data-p03-preset="telemetry">Write telemetry W (rejected)</button>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p03Point">Register point</label>
+                  <select id="p03Point">
+                    <option value="WMaxLimPct" selected>WMaxLimPct — power limit (%)</option>
+                    <option value="WMaxLim_Ena">WMaxLim_Ena — limit enable (0/1)</option>
+                    <option value="OutPFSet">OutPFSet — PF setpoint</option>
+                    <option value="OutPFSet_Ena">OutPFSet_Ena — PF enable (0/1)</option>
+                    <option value="WChaMax">WChaMax — max charge power (W)</option>
+                    <option value="MinRsvPct">MinRsvPct — reserve floor (%)</option>
+                    <option value="W">W — AC power telemetry (read-only)</option>
+                    <option value="ChaState">ChaState — SoC telemetry (read-only)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="p03Value">Value (engineering units)</label>
+                  <input id="p03Value" type="number" step="any" value="80">
+                </div>
+              </div>
+              <div class="field">
+                <label for="p03ScaleFactor">Assumed scale factor (blank = trust device map)</label>
+                <input id="p03ScaleFactor" type="number" step="1" min="-10" max="10" placeholder="e.g. -2 for WMaxLimPct">
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn primary sm" type="button" id="p03WriteBtn">Attempt Write via Interlock</button>
+                <button class="btn sm" type="button" id="p03RefreshBtn">Refresh Registers</button>
+                <button class="btn sm" type="button" id="p03ResetBtn">Reset Simulated Device</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                <button class="btn sm" type="button" id="p03UplinkBtn">Simulate Uplink Outage</button>
+              </div>
+              <p class="viz-note" id="p03UplinkNote">Uplink: online. Accepted writes apply locally; while the uplink is down they are also buffered as command messages and flushed on reconnect. A rejected write changes nothing and buffers nothing.</p>
+              <p class="viz-note">Live mode calls the existing <span class="mono">/api/v1/p03</span> endpoints on the gateway. Offline, the Browser Sandbox mirrors the same default register map, scale factors and interlock bands in this tab only — it is a simulation of the simulated device, never a connection to real plant. A gateway 404/422 is shown as-is, never replaced by a sandbox decision.</p>
+              <div class="p03-error" id="p03Error" role="alert" hidden></div>
+              <div class="console-card" style="margin-top:12px">
+                <div class="console-head">
+                  <span id="p03ConsolePath">GET /api/v1/p03/registers</span>
+                  <span id="p03HttpMeta">READY</span>
+                </div>
+                <pre id="p03Console">Refresh the register table, then attempt a write — accepted writes show the raw words encoded, rejected writes list every interlock rule that fired.</pre>
+              </div>
+            </div>
+
+            <div>
+              <div class="kpi-row">
+                <div class="kpi">
+                  <strong id="p03PowerOut">—</strong>
+                  <span>AC power W (Model 103)</span>
+                </div>
+                <div class="kpi">
+                  <strong id="p03LimitOut">—</strong>
+                  <span>WMaxLimPct limit</span>
+                </div>
+                <div class="kpi">
+                  <strong id="p03SocOut">—</strong>
+                  <span>ChaState SoC (Model 124)</span>
+                </div>
+              </div>
+              <div class="viz-box">
+                <div class="viz-head">
+                  <strong>Live register table</strong>
+                  <span class="pill-tag info" id="p03TableChip">Models 103 / 123 / 124</span>
+                </div>
+                <div class="p03-table-wrap">
+                  <table class="p03-table">
+                    <thead>
+                      <tr><th>Point</th><th>Address</th><th>Raw</th><th>SF</th><th>Value</th><th>Access</th></tr>
+                    </thead>
+                    <tbody id="p03TableBody"></tbody>
+                  </table>
+                </div>
+                <p class="viz-note" id="p03TableNote">Value = raw × 10^SF, with the SF read from the map beside each point — the same raw word means different things at different scale factors. Scale-factor registers themselves are read-only.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 5: Gateway Health & API Tester -->
     <div role="tabpanel" id="panel-api" aria-labelledby="tab-api" hidden>
       <div class="panel-shell">
         <div class="panel-head">

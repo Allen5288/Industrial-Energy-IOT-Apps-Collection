@@ -958,6 +958,15 @@ details.prompt-details pre {
 .p02-table th:first-child, .p02-table td:first-child { text-align: left; }
 .p02-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
 
+/* P03 Day 4: SunSpec register table + write tester */
+.p03-error { margin-top: 12px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--danger); background: var(--danger-soft); color: var(--ink); font-size: 13px; line-height: 1.5; }
+.p03-table-wrap { max-height: 420px; overflow: auto; }
+.p03-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.p03-table th, .p03-table td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.p03-table th:first-child, .p03-table td:first-child { text-align: left; }
+.p03-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.p03-table .p03-row-rw td { background: var(--accent-soft); }
+
 
 /* Catalog Cards */
 .filter-bar {

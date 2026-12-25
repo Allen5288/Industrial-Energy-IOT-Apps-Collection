@@ -1125,6 +1125,441 @@ function initP02() {
   runP02Optimize();
 }
 
+/* ===== Project 03: SunSpec register table + write tester =====
+   Day 4 UI over the Day 2/3 endpoints. Live mode calls the
+   gateway; the Browser Sandbox mirrors the default simulated
+   device (same points, addresses, scale factors and interlock
+   bands as projects/03-sunspec-modbus-edge-gateway) so the tab
+   works offline. It is a simulation of a simulator: no write
+   here can reach real plant, and the sandbox state lives only
+   in this tab. A gateway 404/422 is the answer and is shown
+   as-is, never replaced by a sandbox decision. */
+const P03_WRITABLE = ["WMaxLimPct", "WMaxLim_Ena", "OutPFSet", "OutPFSet_Ena", "WChaMax", "MinRsvPct"];
+/* [model, name, address, offset, type, unit, scaleFactor, defaultValue]
+   Addresses follow the chain in the simulated map (base 40000):
+   Model 103 at 40002 (L=50), Model 123 at 40054 (L=24),
+   Model 124 at 40080 (L=24). W/WChaMax carry SF 0 at the default
+   5000 W; the gateway picks the smallest fitting SF for power. */
+const P03_DEFAULT_POINTS = [
+  [103, "A", 40004, 2, "uint16", "A", -2, 21.74],
+  [103, "AphA", 40005, 3, "uint16", "A", -2, 7.25],
+  [103, "AphB", 40006, 4, "uint16", "A", -2, 7.25],
+  [103, "AphC", 40007, 5, "uint16", "A", -2, 7.25],
+  [103, "A_SF", 40008, 6, "sunssf", "", null, -2],
+  [103, "PhVphA", 40012, 10, "uint16", "V", -1, 230.0],
+  [103, "PhVphB", 40013, 11, "uint16", "V", -1, 230.0],
+  [103, "PhVphC", 40014, 12, "uint16", "V", -1, 230.0],
+  [103, "V_SF", 40015, 13, "sunssf", "", null, -1],
+  [103, "W", 40016, 14, "int16", "W", 0, 5000],
+  [103, "W_SF", 40017, 15, "sunssf", "", null, 0],
+  [103, "Hz", 40018, 16, "uint16", "Hz", -2, 50.0],
+  [103, "Hz_SF", 40019, 17, "sunssf", "", null, -2],
+  [103, "PF", 40024, 22, "int16", "%", -2, 100.0],
+  [103, "PF_SF", 40025, 23, "sunssf", "", null, -2],
+  [103, "WH", 40026, 24, "acc32", "Wh", 0, 12345678],
+  [103, "WH_SF", 40028, 26, "sunssf", "", null, 0],
+  [103, "St", 40040, 38, "enum16", "", null, 4],
+  [123, "WMaxLimPct", 40059, 5, "uint16", "%", -2, 100.0],
+  [123, "WMaxLim_Ena", 40063, 9, "enum16", "", null, 0],
+  [123, "OutPFSet", 40064, 10, "int16", "PF", -4, 1.0],
+  [123, "OutPFSet_Ena", 40068, 14, "enum16", "", null, 0],
+  [123, "WMaxLimPct_SF", 40077, 23, "sunssf", "", null, -2],
+  [123, "OutPFSet_SF", 40078, 24, "sunssf", "", null, -4],
+  [124, "WChaMax", 40082, 2, "uint16", "W", 0, 5000],
+  [124, "MinRsvPct", 40087, 7, "uint16", "%", -2, 10.0],
+  [124, "ChaState", 40088, 8, "uint16", "%", -2, 63.0],
+  [124, "ChaSt", 40091, 11, "enum16", "", null, 6],
+  [124, "WChaMax_SF", 40098, 18, "sunssf", "", null, 0],
+  [124, "MinRsvPct_SF", 40101, 21, "sunssf", "", null, -2],
+  [124, "ChaState_SF", 40102, 22, "sunssf", "", null, -2]
+];
+const P03_WRITE_BANDS = {
+  WMaxLimPct: [0, 100, "power limit must stay within 0-100 % of rated power"],
+  WMaxLim_Ena: [0, 1, "enable points accept exactly 0 or 1"],
+  OutPFSet: [-1, 1, "power factor setpoint magnitude must stay within 0.8-1.0"],
+  OutPFSet_Ena: [0, 1, "enable points accept exactly 0 or 1"],
+  WChaMax: [0, 5000, "charge power must not exceed the 5000 W rating"],
+  MinRsvPct: [10, 90, "reserve floor must stay within 10-90 % SoC"]
+};
+let sandboxP03Values = null;
+let sandboxP03Online = true;
+let sandboxP03Buffer = [];
+let sandboxP03Seq = 0;
+let sandboxP03Stats = null;
+let p03Online = true;
+
+function sandboxP03ResetState() {
+  sandboxP03Values = {};
+  for (const row of P03_DEFAULT_POINTS) sandboxP03Values[row[1]] = row[7];
+  sandboxP03Online = true;
+  sandboxP03Buffer = [];
+  sandboxP03Seq = 0;
+  sandboxP03Stats = {
+    capacity: 128, depth: 0, enqueued: 0, duplicates_rejected: 0,
+    overflow_dropped: 0, overflow_rejected: 0, expired_dropped: 0, flushed: 0
+  };
+}
+sandboxP03ResetState();
+
+function p03RawWords(pointType, value, scaleFactor) {
+  const sf = scaleFactor === null || scaleFactor === undefined ? 0 : scaleFactor;
+  /* Round half to even at register resolution, as the codec does. */
+  const scaled = value / Math.pow(10, sf);
+  const floor = Math.floor(scaled);
+  const frac = scaled - floor;
+  let raw = floor;
+  if (frac > 0.5 || (frac === 0.5 && floor % 2 !== 0)) raw = floor + 1;
+  if (pointType === "acc32") {
+    return [Math.floor(raw / 65536) & 0xffff, raw & 0xffff];
+  }
+  return [raw & 0xffff];
+}
+
+function p03RawHex(words) {
+  return words.map((w) => "0x" + w.toString(16).toUpperCase().padStart(4, "0")).join(" ");
+}
+
+function sandboxRegistersP03() {
+  const points = P03_DEFAULT_POINTS.map((row) => {
+    const [modelId, name, address, offset, pointType, unit, sf] = row;
+    const value = sandboxP03Values[name];
+    const words = p03RawWords(pointType, value, sf);
+    return {
+      model_id: modelId, name, address, offset, point_type: pointType,
+      unit, raw_words: words, raw_hex: p03RawHex(words),
+      scale_factor: sf, value
+    };
+  });
+  return {
+    project: "03-sunspec-modbus-edge-gateway",
+    base_address: 40000,
+    blocks: [
+      { model_id: 103, address: 40002, length: 50 },
+      { model_id: 123, address: 40054, length: 24 },
+      { model_id: 124, address: 40080, length: 24 }
+    ],
+    points,
+    writable_points: [...P03_WRITABLE],
+    interlock_policy: {
+      writable: "Model 123/124 RW points only; telemetry and SF registers are read-only",
+      WMaxLimPct: "0-100 % of rated power",
+      OutPFSet: "magnitude 0.8-1.0, never zero",
+      WChaMax: "0-5000 W (device rating)",
+      MinRsvPct: "10-90 % SoC (never discharge below the 10 % reserve floor)",
+      scale_factor: "a caller-stated SF must match the device map or the write is rejected",
+      rejection: "nothing is written; the decision lists every rule that fired"
+    }
+  };
+}
+
+function sandboxWriteP03(payload) {
+  const row = P03_DEFAULT_POINTS.find((r) => r[1] === payload.point);
+  if (!row) {
+    const err = new Error(`Unknown SunSpec point '${payload.point}'`);
+    err.status = 404;
+    throw err;
+  }
+  const [, name, , , pointType, unit, deviceSf] = row;
+  const value = Number(payload.value);
+  const previous = sandboxP03Values[name];
+  const reasons = [];
+  if (!P03_WRITABLE.includes(name)) {
+    reasons.push(`${name} is read-only telemetry; the interlock never writes it`);
+  } else {
+    if (payload.scale_factor !== undefined && payload.scale_factor !== null
+        && payload.scale_factor !== deviceSf) {
+      reasons.push(
+        `scale factor mismatch: caller assumed SF ${payload.scale_factor} but the ` +
+        `device map carries SF ${deviceSf}; writing anyway would scale ` +
+        "the value by the wrong power of ten");
+    }
+    const [low, high, bandReason] = P03_WRITE_BANDS[name];
+    if (!(low <= value && value <= high)) {
+      reasons.push(`${name}=${value} rejected: ${bandReason}`);
+    }
+    if ((name === "WMaxLim_Ena" || name === "OutPFSet_Ena") && value !== 0 && value !== 1) {
+      reasons.push(`${name}=${value} rejected: enable points accept exactly 0 or 1`);
+    }
+    if (name === "OutPFSet" && Math.abs(value) < 0.8) {
+      reasons.push(
+        `OutPFSet=${value} rejected: magnitude must be at least 0.8 ` +
+        "(a near-zero PF setpoint is a wiring/configuration error, not a dispatch instruction)");
+    }
+    if (name === "MinRsvPct" && value < 10) {
+      reasons.push("MinRsvPct below 10 % would let the battery discharge past its reserve floor");
+    }
+  }
+  if (reasons.length > 0) {
+    return {
+      point: name, accepted: false, requested_value: value,
+      previous_value: previous, applied_value: null, unit,
+      scale_factor: P03_WRITABLE.includes(name) ? deviceSf : null,
+      raw_words: [], raw_hex: null, reasons
+    };
+  }
+  const words = p03RawWords(pointType, value, deviceSf);
+  const sf = deviceSf === null ? 0 : deviceSf;
+  const rawSigned = pointType === "int16" && words[0] >= 0x8000 ? words[0] - 0x10000 : words[0];
+  const applied = pointType === "acc32" ? value
+    : Math.round(rawSigned * Math.pow(10, sf) * 1e10) / 1e10;
+  sandboxP03Values[name] = applied;
+  if (!sandboxP03Online) {
+    sandboxP03Seq += 1;
+    sandboxP03Buffer.push({
+      message_id: `cmd-sandbox-${sandboxP03Seq}`, kind: "command",
+      sequence: sandboxP03Seq, enqueued_at: Date.now() / 1000,
+      expires_at: Date.now() / 1000 + 300,
+      payload: { point: name, value }
+    });
+    sandboxP03Stats.enqueued += 1;
+    sandboxP03Stats.depth = sandboxP03Buffer.length;
+  }
+  return {
+    point: name, accepted: true, requested_value: value,
+    previous_value: previous, applied_value: applied, unit,
+    scale_factor: deviceSf, raw_words: words, raw_hex: p03RawHex(words),
+    reasons: [`${name} accepted and encoded at SF ${deviceSf}`]
+  };
+}
+
+function sandboxToggleP03(online) {
+  let flushed = [];
+  let expired = 0;
+  if (online && !sandboxP03Online) {
+    const now = Date.now() / 1000;
+    flushed = sandboxP03Buffer.filter((m) => m.expires_at > now);
+    expired = sandboxP03Buffer.length - flushed.length;
+    sandboxP03Stats.expired_dropped += expired;
+    sandboxP03Stats.flushed += flushed.length;
+    sandboxP03Buffer = [];
+    sandboxP03Stats.depth = 0;
+  }
+  sandboxP03Online = online;
+  return {
+    online, stats: { ...sandboxP03Stats }, flushed,
+    expired_dropped_on_flush: expired
+  };
+}
+
+function p03ErrorMessage(status, data) {
+  const detail = data && data.detail ? String(data.detail) : "";
+  if (status === 404) {
+    return `Gateway 404 — unknown SunSpec point. ${detail} No sandbox decision was substituted.`;
+  }
+  if (status === 422) {
+    return "Gateway 422 — the write request itself was malformed (point, numeric value, " +
+      "optional integer scale factor only). No sandbox decision was substituted.";
+  }
+  return `Gateway HTTP ${status}${detail ? " — " + detail : ""}. No sandbox decision was substituted.`;
+}
+
+function showP03Error(message) {
+  const el = document.getElementById("p03Error");
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+function showP03Result(pathLabel, status, data) {
+  document.getElementById("p03ConsolePath").textContent = pathLabel;
+  document.getElementById("p03HttpMeta").textContent = `HTTP ${status}`;
+  document.getElementById("p03Console").textContent = JSON.stringify(data, null, 2);
+}
+
+function fmtP03Value(point) {
+  if (point.value === null || point.value === undefined) return "not implemented";
+  const decimals = point.scale_factor !== null && point.scale_factor < 0
+    ? Math.min(4, -point.scale_factor) : 0;
+  const text = Number(point.value).toLocaleString("en-AU", {
+    minimumFractionDigits: decimals, maximumFractionDigits: decimals
+  });
+  return point.unit ? `${text} ${point.unit}` : text;
+}
+
+function renderP03Registers(data, modeLabel) {
+  const writable = new Set(data.writable_points || P03_WRITABLE);
+  const body = document.getElementById("p03TableBody");
+  clearEl(body);
+  const byName = {};
+  for (const point of data.points || []) {
+    byName[point.name] = point;
+    const tr = document.createElement("tr");
+    if (writable.has(point.name)) tr.className = "p03-row-rw";
+    const cells = [
+      `${point.name} · M${point.model_id}`,
+      String(point.address),
+      point.raw_hex || "",
+      point.scale_factor === null || point.scale_factor === undefined
+        ? "—" : String(point.scale_factor),
+      fmtP03Value(point),
+      writable.has(point.name) ? "RW" : "R"
+    ];
+    cells.forEach((text, idx) => {
+      const td = makeEl("td", idx === 0 ? "mono" : "", text);
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  }
+  if (byName.W) document.getElementById("p03PowerOut").textContent = fmtP03Value(byName.W);
+  if (byName.WMaxLimPct) {
+    document.getElementById("p03LimitOut").textContent =
+      fmtP03Value(byName.WMaxLimPct) +
+      (byName.WMaxLim_Ena && byName.WMaxLim_Ena.value ? " (enabled)" : " (disabled)");
+  }
+  if (byName.ChaState) document.getElementById("p03SocOut").textContent = fmtP03Value(byName.ChaState);
+  document.getElementById("p03ModeChip").textContent = modeLabel;
+}
+
+function renderP03Uplink(data, modeLabel) {
+  p03Online = Boolean(data.online);
+  const stats = data.stats || {};
+  document.getElementById("p03UplinkBtn").textContent =
+    p03Online ? "Simulate Uplink Outage" : "Restore Uplink (flush buffer)";
+  document.getElementById("p03UplinkNote").textContent =
+    `Uplink: ${p03Online ? "online" : "OFFLINE (simulated outage)"} · ` +
+    `buffer depth ${stats.depth ?? 0}/${stats.capacity ?? 128} · ` +
+    `enqueued ${stats.enqueued ?? 0} · flushed ${stats.flushed ?? 0} · ` +
+    `expired dropped ${stats.expired_dropped ?? 0} (${modeLabel}). ` +
+    "Accepted writes apply locally; while the uplink is down they are also " +
+    "buffered as command messages. A rejected write buffers nothing.";
+}
+
+/* One call path for every p03 action: live gateway when connected,
+   sandbox otherwise. A network failure falls back to the sandbox
+   and says so; an HTTP error from the gateway is surfaced. */
+async function callP03(method, path, payload, sandboxFn) {
+  if (liveApiBase) {
+    let res;
+    try {
+      res = await fetch(`${liveApiBase}${path}`, {
+        method,
+        headers: payload ? { "Content-Type": "application/json" } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined
+      });
+    } catch (networkErr) {
+      showP03Error(`Gateway unreachable (${networkErr.message}) — showing the Browser Sandbox result instead.`);
+      return { status: 200, data: sandboxFn(), mode: "Browser Sandbox fallback (gateway unreachable)" };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showP03Error(p03ErrorMessage(res.status, data));
+      showP03Result(`${method} ${path}`, res.status, data);
+      return null;
+    }
+    showP03Error("");
+    return { status: res.status, data, mode: "Live gateway — simulated device on Cloud Run" };
+  }
+  showP03Error("");
+  return { status: 200, data: sandboxFn(), mode: "Browser Sandbox — simulated device in this tab" };
+}
+
+async function runP03Refresh() {
+  const result = await callP03("GET", "/api/v1/p03/registers", null, sandboxRegistersP03);
+  if (!result) return;
+  renderP03Registers(result.data, result.mode);
+  showP03Result(
+    `GET /api/v1/p03/registers${liveApiBase ? "" : " (sandbox)"}`,
+    result.status,
+    { blocks: result.data.blocks, writable_points: result.data.writable_points,
+      points: (result.data.points || []).length });
+  const uplink = await callP03("GET", "/api/v1/p03/uplink", null,
+    () => sandboxToggleP03(sandboxP03Online));
+  if (uplink) renderP03Uplink(uplink.data, uplink.mode);
+}
+
+async function runP03Write() {
+  const point = document.getElementById("p03Point").value;
+  const rawValue = document.getElementById("p03Value").value;
+  const rawSf = document.getElementById("p03ScaleFactor").value;
+  const value = Number(rawValue);
+  if (rawValue === "" || !Number.isFinite(value)) {
+    showP03Error("Enter a numeric value in engineering units — no request was sent.");
+    document.getElementById("p03HttpMeta").textContent = "VALIDATION";
+    return;
+  }
+  const payload = { point, value };
+  if (rawSf !== "") {
+    const sf = Number(rawSf);
+    if (!Number.isInteger(sf) || sf < -10 || sf > 10) {
+      showP03Error("Scale factor must be an integer in -10..10, or blank — no request was sent.");
+      document.getElementById("p03HttpMeta").textContent = "VALIDATION";
+      return;
+    }
+    payload.scale_factor = sf;
+  }
+  const result = await callP03("POST", "/api/v1/p03/registers/write", payload,
+    () => sandboxWriteP03(payload));
+  if (!result) return;
+  showP03Result(
+    `POST /api/v1/p03/registers/write${liveApiBase ? "" : " (sandbox)"}`,
+    result.status, result.data);
+  document.getElementById("p03TableChip").textContent = result.data.accepted
+    ? `${result.data.point} accepted · raw ${result.data.raw_hex} at SF ${result.data.scale_factor}`
+    : `${result.data.point} REJECTED — nothing written`;
+  document.getElementById("p03TableChip").className =
+    `pill-tag ${result.data.accepted ? "ok" : "bad"}`;
+  /* Read the map back either way: after a rejection this is the
+     proof nothing changed; after an acceptance it shows the
+     stored (quantised) value, not the requested float. */
+  const registers = await callP03("GET", "/api/v1/p03/registers", null, sandboxRegistersP03);
+  if (registers) renderP03Registers(registers.data, registers.mode);
+  const uplink = await callP03("GET", "/api/v1/p03/uplink", null,
+    () => sandboxToggleP03(sandboxP03Online));
+  if (uplink) renderP03Uplink(uplink.data, uplink.mode);
+}
+
+async function runP03Reset() {
+  const result = await callP03("POST", "/api/v1/p03/registers/reset", {},
+    () => { sandboxP03ResetState(); return sandboxRegistersP03(); });
+  if (!result) return;
+  renderP03Registers(result.data, result.mode);
+  showP03Result(
+    `POST /api/v1/p03/registers/reset${liveApiBase ? "" : " (sandbox)"}`,
+    result.status, { reset: true, points: (result.data.points || []).length });
+  const uplink = await callP03("GET", "/api/v1/p03/uplink", null,
+    () => sandboxToggleP03(sandboxP03Online));
+  if (uplink) renderP03Uplink(uplink.data, uplink.mode);
+}
+
+async function runP03UplinkToggle() {
+  const nextOnline = !p03Online;
+  const result = await callP03("POST", "/api/v1/p03/uplink/toggle",
+    { online: nextOnline }, () => sandboxToggleP03(nextOnline));
+  if (!result) return;
+  renderP03Uplink(result.data, result.mode);
+  showP03Result(
+    `POST /api/v1/p03/uplink/toggle${liveApiBase ? "" : " (sandbox)"}`,
+    result.status, result.data);
+}
+
+const P03_PRESETS = {
+  curtail: { point: "WMaxLimPct", value: 80, scaleFactor: "" },
+  overlimit: { point: "WMaxLimPct", value: 150, scaleFactor: "" },
+  sfmismatch: { point: "WMaxLimPct", value: 80, scaleFactor: -1 },
+  reserve: { point: "MinRsvPct", value: 5, scaleFactor: "" },
+  pf: { point: "OutPFSet", value: 0.95, scaleFactor: "" },
+  telemetry: { point: "W", value: 0, scaleFactor: "" }
+};
+
+function applyP03Preset(name) {
+  const preset = P03_PRESETS[name];
+  if (!preset) return;
+  document.getElementById("p03Point").value = preset.point;
+  document.getElementById("p03Value").value = preset.value;
+  document.getElementById("p03ScaleFactor").value = preset.scaleFactor;
+  runP03Write();
+}
+
+function initP03() {
+  document.getElementById("p03WriteBtn").addEventListener("click", runP03Write);
+  document.getElementById("p03RefreshBtn").addEventListener("click", runP03Refresh);
+  document.getElementById("p03ResetBtn").addEventListener("click", runP03Reset);
+  document.getElementById("p03UplinkBtn").addEventListener("click", runP03UplinkToggle);
+  for (const btn of document.querySelectorAll("[data-p03-preset]")) {
+    btn.addEventListener("click", () => applyP03Preset(btn.getAttribute("data-p03-preset")));
+  }
+  runP03Refresh();
+}
+
 /* ===== UI Rendering ===== */
 function renderCopilotResult(data) {
   document.getElementById("aiAnswerBox").textContent = data.answer || "";
@@ -1688,6 +2123,7 @@ function initTabs() {
 /* Initialization */
 document.addEventListener("DOMContentLoaded", () => {
   initTabs();
+  initP03();
   renderSampleButtons();
   renderProjects(SANDBOX_CATALOG);
 
@@ -1743,7 +2179,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   connectGateway(sanitized).then(() => {
     handleAskCopilot(document.getElementById("aiQuestionInput").value);
-    if (liveApiBase) runP02Optimize();
+    if (liveApiBase) { runP02Optimize(); runP03Refresh(); }
     runProbe("/health");
   });
 });
