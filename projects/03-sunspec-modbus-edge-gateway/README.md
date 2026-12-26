@@ -1,9 +1,10 @@
 # Project 03 — SunSpec Modbus TCP Inverter Simulator & Edge Gateway
 
-> **Status:** Day 4 of 5 complete (register map + codec, edge safety
-> interlock + FastAPI router, offline store-and-forward buffer
-> under `/api/v1/p03`, live register table + write-tester UI in
-> `docs/`). Docs and case close are Day 5.
+> **Status:** Complete (Day 5 of 5, closed 2026-12-27 — register
+> map + codec, edge safety interlock + FastAPI router, offline
+> store-and-forward buffer under `/api/v1/p03`, live register table
+> + write-tester UI in `docs/`, and this architecture / benchmark /
+> runbook close-out).
 >
 > **Standards:** SunSpec Modbus integer models 101/103 (inverter),
 > 123 (immediate controls) and 124 (basic storage), holding registers.
@@ -239,11 +240,140 @@ The showcase workbench (`docs/index.html`, `docs/app.js`,
   as-is, never replaced by a sandbox decision, and a network
   failure falls back to the sandbox with a visible notice.
 
+## Day 5 — architecture, benchmarks, runbook & case close (2026-12-27)
+
+### How it fits together
+
+```text
+docs/ P03 tab (live-first, Browser Sandbox fallback)
+        |  GET registers / POST write / uplink toggle
+gateway/ (shared FastAPI, catalog p03 live, GET /health)
+        |
+projects/03-sunspec-modbus-edge-gateway/router.py
+        |-- engine.py  register map, SF codec, safety interlock
+        |-- buffer.py  bounded store-and-forward queue
+        `-- models.py  validated snapshot / request contracts
+```
+
+One in-memory simulated device per gateway process is the only
+state. Reads decode the current snapshot through the same codec a
+write must pass: a write is evaluated by
+`engine.evaluate_register_write` (writable point, scale-factor
+agreement, safe band, encodability, whole-snapshot re-validation)
+and only an accepted decision replaces the snapshot. While the
+uplink is toggled offline, accepted writes and offered messages go
+through `buffer.py`; restoring the uplink flushes survivors in
+enqueue order. The `docs/` sandbox mirrors the default map and
+bands client-side and labels itself; only the live gateway answer
+is authoritative, and a gateway 404/422 is shown as-is.
+
+### Endpoints (complete surface)
+
+- `GET /api/v1/p03/status` — models, writable points, endpoints.
+- `GET /api/v1/p03/registers` — decoded map + interlock policy.
+- `POST /api/v1/p03/registers/write` — one interlocked write
+  attempt; rejection is HTTP 200 with `accepted: false` and reasons.
+- `POST /api/v1/p03/registers/reset` — restore the default device.
+- `GET /api/v1/p03/uplink` — online flag, depth and drop counters.
+- `POST /api/v1/p03/uplink/toggle` — simulate outage / flush.
+- `POST /api/v1/p03/uplink/messages` — offer one telemetry or
+  command message (delivered online, buffered offline, deduped).
+- Gateway health probing is `GET /health`.
+
+### Benchmark notes (measured shape, no invented timings)
+
+No latency figures are claimed for this project: the codec,
+interlock and buffer are deterministic in-process arithmetic, and
+the honest measurable facts are the sizes and bounds the tests
+pin. The default map is 31 modelled points across Models
+101/103, 123 and 124, encoded as 108 holding registers / 216 wire
+bytes starting `53 75 6E 53` ("SunS"). The store-and-forward
+buffer is bounded at capacity 128, with telemetry TTL 3600 s and
+command TTL 300 s; overflow drops oldest telemetry first and
+refuses visibly rather than dropping a command. The Project 03
+suite is 42 tests across the four `tests/test_p03_*.py` files
+(codec, interlock/router, store-and-forward, showcase UI), plus
+the Day 5 docs guards in `tests/test_p03_docs_close.py`. Anyone
+needing throughput numbers should measure on their own hardware
+against a real device map; a simulator timing would not transfer.
+
+### Demo walkthrough (local)
+
+```bash
+pip install -e ".[dev]"
+uvicorn gateway.main:app --port 8080
+curl localhost:8080/health
+curl localhost:8080/api/v1/p03/registers
+# Curtail to 80 % (accepted, raw 0x1F40 at SF -2), then try 150 %
+# (rejected, map unchanged on read-back):
+curl -X POST localhost:8080/api/v1/p03/registers/write \
+  -H 'content-type: application/json' \
+  -d '{"point": "WMaxLimPct", "value": 80.0}'
+curl -X POST localhost:8080/api/v1/p03/uplink/toggle \
+  -H 'content-type: application/json' -d '{"online": false}'
+curl localhost:8080/api/v1/p03/uplink
+```
+
+Or open the Pages showcase P03 tab and use the presets: curtail
+80 %, 150 % rejected, SF mismatch rejected, 5 % reserve rejected,
+PF 0.95, telemetry write rejected, then the uplink outage toggle.
+
+### Runbook notes
+
+- **A write was rejected:** read the `reasons` in the decision —
+  read-only point, assumed-SF mismatch, out-of-band value, or
+  unencodable at the device SF — then read `GET
+  /api/v1/p03/registers` back; a rejection changed nothing.
+- **Values look 10x/100x out:** check the SF register beside the
+  point in the register table before trusting any raw word; raw
+  `0x1388` is 5,000 W at SF 0 and 50.00 Hz at SF -2.
+- **Uplink counters rising:** `GET /api/v1/p03/uplink` shows depth
+  and every drop/refusal count; expired commands are dropped, not
+  delivered late, by design.
+- **State reset unexpectedly:** the device and buffer are
+  in-memory; a gateway restart or Cloud Run cold start restores
+  the default snapshot. That is expected for this simulator.
+- **Health check:** probe `GET /health` on the gateway, then
+  `GET /api/v1/p03/status` for the project surface.
+
+### Compliance / modelling map
+
+| Claim | Where it is modelled | Limit |
+| :--- | :--- | :--- |
+| SunSpec integer Models 101/103, 123, 124 | `engine.REGISTER_MAP`, chain walk, SF codec | Curated subset; no Common Model 1, not certified |
+| Scale factors read from the map, never assumed | `decode_register_map`, SF-agreement interlock check | Simulator chooses power SFs at encode time |
+| Not-implemented sentinels decode to no value | `decode_words` (`0xFFFF` / `0x8000`) | Only modelled points are decoded |
+| Writes refused outside safe bands | `evaluate_register_write` bands (PF, reserve, rating) | Simulator policy, not a grid code |
+| Offline messages bounded, deduped, expiring | `buffer.py` capacity 128, TTLs, counters | In-memory only; no persistence or signing |
+| $0/month guardrails | `LLM_PROVIDER=sample`, `AI_ALLOW_LIVE_CALLS=false` | No model or network call in this project at all |
+
+### Latency & cost notes
+
+Scale-to-zero gateway, static Pages showcase, in-memory state: the
+project adds no always-on resource and no external call, so it
+stays inside the collection's $0/month target with
+`LLM_PROVIDER=sample` and `AI_ALLOW_LIVE_CALLS=false` untouched
+and no cost-cap changes. Cold-start latency is the shared
+gateway's, not this project's; the sandbox tab covers the demo
+while the gateway wakes.
+
+### Close-out
+
+Project 03 is complete: Days 1–5 shipped (codec, interlock +
+router, store-and-forward, register UI, this close-out), the
+catalog lists p03 live, and `PROGRESS.md` moves the Active Next
+Step to **Project 04 — Day 1**. Follow-on work, if ever picked
+up, would be a real Modbus TCP transport (socket, unit ID,
+function codes, exception responses), a Common Model identity
+block, persisted buffer storage, and authentication in front of
+the write endpoint — none of it claimed by this case.
+
+
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-pytest tests/test_p03_sunspec_modbus.py tests/test_p03_interlock_router.py tests/test_p03_store_forward.py tests/test_p03_showcase_ui.py -v
+pytest tests/test_p03_sunspec_modbus.py tests/test_p03_interlock_router.py tests/test_p03_store_forward.py tests/test_p03_showcase_ui.py tests/test_p03_docs_close.py -v
 ruff check .
 python -m gateway.ai.eval_suite --strict
 ```
@@ -267,9 +397,10 @@ with no network or model involvement.
   + invalid-write rejection tests.
 - [x] **Day 4:** Live register table + write-tester UI in `docs/`
   with Browser Sandbox fallback.
-- [ ] **Day 5:** Docs, architecture, benchmarks and case close.
+- [x] **Day 5:** Docs, architecture, benchmarks and case close
+  (this section; Project 03 complete).
 
-## Honest limits (Day 4)
+## Honest limits (final)
 
 - **Simulator subset, not a certified SunSpec device.** Only the
   points in the table are modelled; line-to-line voltages, VA/VAr,
