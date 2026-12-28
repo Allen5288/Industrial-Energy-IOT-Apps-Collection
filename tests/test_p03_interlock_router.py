@@ -59,8 +59,8 @@ def test_status_registers_and_catalog_include_p03() -> None:
         ready = client.get("/readyz").json()
         assert "03-sunspec-modbus-edge-gateway" in ready["active_modules"]
         catalog = client.get("/api/v1/catalog").json()
-        assert catalog["live_count"] == 4
-        assert catalog["planned_count"] == 6
+        assert catalog["live_count"] == 5
+        assert catalog["planned_count"] == 5
         p03 = next(item for item in catalog["projects"] if item["id"] == "p03")
         assert p03["status"] == "live"
         assert "POST /api/v1/p03/registers/write" in p03["endpoints"]
