@@ -126,6 +126,10 @@ class FirewallRule:
     direction: Direction | None
     requires_tls: bool
     reason: str
+    # Exact allowed (protocol, port) pairs. When set it supersedes the
+    # independent protocols x ports cross-product, which would otherwise
+    # admit unlisted combinations such as (OPCUA, 443) or (HTTPS, 4840).
+    pairs: frozenset[tuple[Protocol, int]] | None = None
 
 
 def _rule(
@@ -139,8 +143,13 @@ def _rule(
     *,
     direction: Direction | None = Direction.OUTBOUND,
     requires_tls: bool = False,
+    pairs: set[tuple[Protocol, int]] | None = None,
 ) -> FirewallRule:
+    if pairs is not None:
+        protocols = {proto for proto, _ in pairs}
+        ports = {port for _, port in pairs}
     return FirewallRule(
+        pairs=frozenset(pairs) if pairs is not None else None,
         rule_id=rule_id,
         verdict=verdict,
         src_zone=src,
@@ -235,86 +244,94 @@ RULES: tuple[FirewallRule, ...] = (
         Verdict.ALLOW,
         L2,
         L1,
-        {Protocol.MODBUS_TCP, Protocol.DNP3, Protocol.IEC104},
-        {502, 20_000, 2_404},
+        None,
+        None,
         "SCADA polls/controls field devices on the L2->L1 conduit. "
         "These legacy OT protocols are unauthenticated, so the "
         "conduit is the control: only L2 may originate them.",
+        pairs={(Protocol.MODBUS_TCP, 502), (Protocol.DNP3, 20_000), (Protocol.IEC104, 2_404)},
     ),
     _rule(
         "ALLOW-FIELD-EVENTS",
         Verdict.ALLOW,
         L1,
         L2,
-        {Protocol.SYSLOG},
-        {514},
+        None,
+        None,
         "Field devices may report events up to SCADA; they may not "
         "initiate control-protocol sessions upwards.",
+        pairs={(Protocol.SYSLOG, 514)},
     ),
     _rule(
         "ALLOW-OPS-QUERY-SCADA",
         Verdict.ALLOW,
         L3,
         L2,
-        {Protocol.OPCUA, Protocol.HTTPS},
-        {4_840, 443},
+        None,
+        None,
         "Site ops queries SCADA over OPC UA / HTTPS with verified TLS.",
         requires_tls=True,
+        pairs={(Protocol.OPCUA, 4_840), (Protocol.HTTPS, 443)},
     ),
     _rule(
         "ALLOW-HISTORIAN-REPLICATION",
         Verdict.ALLOW,
         L2,
         L3,
-        {Protocol.OPCUA, Protocol.HTTPS},
-        {4_840, 443},
+        None,
+        None,
         "SCADA replicates historian data up to site ops over "
         "verified TLS; initiation stays inside OT.",
         requires_tls=True,
+        pairs={(Protocol.OPCUA, 4_840), (Protocol.HTTPS, 443)},
     ),
     _rule(
         "ALLOW-OPS-PUBLISH-IDMZ",
         Verdict.ALLOW,
         L3,
         L35,
-        {Protocol.HTTPS, Protocol.MQTTS},
-        {443, 8_883},
+        None,
+        None,
         "Site ops publishes telemetry to the IDMZ broker/proxy "
         "over verified TLS (mTLS).",
         requires_tls=True,
+        pairs={(Protocol.HTTPS, 443), (Protocol.MQTTS, 8_883)},
     ),
     _rule(
         "ALLOW-IDMZ-BROKERED-OPS",
         Verdict.ALLOW,
         L35,
         L3,
-        {Protocol.HTTPS, Protocol.SSH},
-        {443, 22},
+        None,
+        None,
         "Brokered access from the IDMZ jump host into site ops "
         "only, over verified TLS / key-authenticated SSH.",
         requires_tls=True,
+        pairs={(Protocol.HTTPS, 443), (Protocol.SSH, 22)},
     ),
     _rule(
         "ALLOW-IDMZ-CLOUD-EGRESS",
         Verdict.ALLOW,
         L35,
         L4,
-        {Protocol.HTTPS, Protocol.MQTTS},
-        {443, 8_883},
+        None,
+        None,
         "Outbound-only egress from the IDMZ to cloud/IT over "
         "verified TLS (mTLS); cloud may not initiate inwards.",
         requires_tls=True,
+        pairs={(Protocol.HTTPS, 443), (Protocol.MQTTS, 8_883)},
     ),
     _rule(
         "ALLOW-CLOUD-TO-IDMZ-PORTAL",
         Verdict.ALLOW,
         L4,
         L35,
-        {Protocol.HTTPS},
-        {443},
+        None,
+        None,
         "Cloud/IT may reach IDMZ-hosted portals over verified TLS; "
         "the flow terminates in the IDMZ and goes no deeper.",
         requires_tls=True,
+        pairs={(Protocol.HTTPS, 443)},
     ),
 )
 
@@ -324,7 +341,8 @@ def _matches(rule: FirewallRule, flow: PacketFlow) -> bool:
         (rule.src_zone is None or rule.src_zone == flow.src_zone)
         and (rule.dst_zone is None or rule.dst_zone == flow.dst_zone)
         and (rule.protocols is None or flow.protocol in rule.protocols)
-        and (rule.ports is None or flow.port in rule.ports)
+        and (rule.pairs is None or (flow.protocol, flow.port) in rule.pairs)
+        and (rule.pairs is not None or rule.ports is None or flow.port in rule.ports)
         and (rule.direction is None or rule.direction == flow.direction)
     )
 
@@ -410,6 +428,7 @@ def topology() -> dict[str, object]:
                 if rule.protocols
                 else None,
                 "ports": sorted(rule.ports) if rule.ports else None,
+                "pairs": sorted([p.value, port] for p, port in rule.pairs) if rule.pairs else None,
                 "direction": rule.direction.value if rule.direction else None,
                 "requires_tls": rule.requires_tls,
                 "reason": rule.reason,

@@ -89,7 +89,8 @@ class StoreForwardBuffer:
             raise ValueError("capacity must be at least 1")
         self.capacity = capacity
         self._queue: deque[BufferedMessage] = deque()
-        self._seen_ids: set[str] = set()
+        self._max_seen_ids = max(capacity * 16, 1024)
+        self._seen_ids: dict[str, None] = {}
         self._next_sequence = 1
         self.enqueued = 0
         self.duplicates_rejected = 0
@@ -163,7 +164,9 @@ class StoreForwardBuffer:
         )
         self._next_sequence += 1
         self._queue.append(message)
-        self._seen_ids.add(message_id)
+        if len(self._seen_ids) >= self._max_seen_ids:
+            self._seen_ids.pop(next(iter(self._seen_ids)))
+        self._seen_ids[message_id] = None
         self.enqueued += 1
         return EnqueueDecision(
             message_id, True, message.sequence, self.depth, "buffered"

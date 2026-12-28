@@ -9,6 +9,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
@@ -88,6 +89,44 @@ def _post_json(url: str, payload: dict, headers: dict[str, str], timeout: float 
         raise LLMError("timeout", f"Provider network error: {exc}") from exc
     except TimeoutError as exc:
         raise LLMError("timeout", f"Provider request timed out: {exc}") from exc
+
+
+_AZURE_HOST_SUFFIXES = (
+    ".openai.azure.com",
+    ".cognitiveservices.azure.com",
+    ".openai.azure.us",
+    ".openai.azure.cn",
+)
+_AZURE_DEPLOYMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def validate_azure_endpoint(endpoint: str) -> str:
+    """Return a normalized https Azure OpenAI endpoint or raise LLMError (SSRF guard).
+
+    The endpoint is operator-supplied configuration but ends up in an outbound
+    request carrying the API key, so only https Azure OpenAI hostnames without
+    credentials, custom ports, paths, queries or IP literals are accepted.
+    """
+    try:
+        parsed = urllib.parse.urlsplit(endpoint)
+        port = parsed.port
+    except ValueError as exc:
+        raise LLMError("auth", "AZURE_OPENAI_ENDPOINT is not a valid URL") from exc
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in ("", "/")
+        or not any(
+            host.endswith(suffix) and len(host) > len(suffix) for suffix in _AZURE_HOST_SUFFIXES
+        )
+    ):
+        raise LLMError("auth", "AZURE_OPENAI_ENDPOINT must be an https Azure OpenAI host")
+    return f"https://{host}"
 
 
 class GeminiClient(LLMClient):
@@ -228,6 +267,10 @@ class AzureOpenAIClient(LLMClient):
         ]
         if missing:
             raise LLMError("auth", f"Missing Azure OpenAI config: {', '.join(missing)}")
+        self._endpoint = validate_azure_endpoint(self._endpoint)
+        if not _AZURE_DEPLOYMENT_RE.match(self._deployment):
+            raise LLMError("auth", "AZURE_OPENAI_DEPLOYMENT contains invalid characters")
+        self._api_version = urllib.parse.quote(self._api_version, safe="")
         self.model_name = f"azure:{self._deployment}"
 
     def generate(

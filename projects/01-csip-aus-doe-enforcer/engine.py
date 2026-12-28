@@ -106,16 +106,21 @@ def simulate_failsafe(
         raise ValueError("heartbeat_age_sec must not be negative.")
     comms_lost = heartbeat_age_sec > doe.heartbeat_timeout_sec
     if comms_lost:
+        effective_cap = (
+            0.0
+            if doe.emergency_backstop
+            else min(doe.op_mod_exp_lim_w, doe.failsafe_exp_lim_w)
+        )
         return FailsafeSimResponse(
             site_id=doe.site_id,
             heartbeat_age_sec=heartbeat_age_sec,
             timeout_sec=doe.heartbeat_timeout_sec,
             comms_lost=True,
-            applied_export_limit_w=doe.failsafe_exp_lim_w,
+            applied_export_limit_w=effective_cap,
             mode="LOCAL_FAILSAFE_EXPORT_CAP",
             compliance_note=(
                 f"DNSP heartbeat expired ({heartbeat_age_sec}s > {doe.heartbeat_timeout_sec}s); "
-                f"local failsafe clamped export ceiling to {doe.failsafe_exp_lim_w:.0f} W."
+                f"local failsafe clamped export ceiling to {effective_cap:.0f} W."
             ),
         )
     return FailsafeSimResponse(

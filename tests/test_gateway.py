@@ -181,3 +181,34 @@ def test_production_import_without_pytest() -> None:
         check=False,
     )
     assert res.returncode == 0, res.stderr + res.stdout
+
+
+def test_xff_rejects_non_ip_and_loopback_regex_off_cloud_run() -> None:
+    assert middleware._extract_client_ip(
+        {"headers": [(b"x-forwarded-for", b"1.2.3.4, not-an-ip")], "client": ("9.9.9.9", 1)}
+    ) == "9.9.9.9"
+    assert middleware._extract_client_ip(
+        {"headers": [(b"x-forwarded-for", b"1.1.1.1, 203.0.113.9")], "client": ("9.9.9.9", 1)}
+    ) == "203.0.113.9"
+
+
+def test_azure_endpoint_allowlist() -> None:
+    import pytest
+
+    from gateway.ai import providers
+
+    assert (
+        providers.validate_azure_endpoint("https://example.openai.azure.com/")
+        == "https://example.openai.azure.com"
+    )
+    for bad in (
+        "http://example.openai.azure.com",
+        "https://evil.example",
+        "https://example.openai.azure.com.evil.example",
+        "https://user@example.openai.azure.com",
+        "https://example.openai.azure.com:8443",
+        "https://169.254.169.254",
+        "https://openai.azure.com",
+    ):
+        with pytest.raises(providers.LLMError):
+            providers.validate_azure_endpoint(bad)

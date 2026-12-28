@@ -42,7 +42,10 @@ app.add_middleware(SecurityAndGuardrailMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(settings.allowed_origins),
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    # Loopback origins are a local-dev convenience only; never wildcard them in production.
+    allow_origin_regex=(
+        None if settings.on_cloud_run else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+    ),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "X-Request-Id", "Authorization", "X-API-Key"],
