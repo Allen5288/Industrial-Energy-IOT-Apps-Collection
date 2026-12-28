@@ -248,3 +248,25 @@ def test_progress_and_readme_guards() -> None:
     assert "AI_ALLOW_LIVE_CALLS=false" in readme
     assert "GET /health" in readme
     assert "/healthz" not in readme
+
+
+@pytest.mark.parametrize(
+    ("src", "dst", "protocol", "port"),
+    [
+        ("L2_CONTROL_SCADA", "L1_FIELD_OT", "modbus_tcp", 20000),
+        ("L2_CONTROL_SCADA", "L1_FIELD_OT", "dnp3", 502),
+        ("L2_CONTROL_SCADA", "L1_FIELD_OT", "iec104", 502),
+        ("L3_SITE_OPS", "L2_CONTROL_SCADA", "opcua", 443),
+        ("L3_SITE_OPS", "L2_CONTROL_SCADA", "https", 4840),
+        ("L35_IDMZ", "L4_CLOUD_IT", "https", 8883),
+        ("L35_IDMZ", "L4_CLOUD_IT", "mqtts", 443),
+        ("L35_IDMZ", "L3_SITE_OPS", "ssh", 443),
+        ("L35_IDMZ", "L3_SITE_OPS", "https", 22),
+    ],
+)
+def test_unlisted_protocol_port_combinations_are_default_denied(
+    src: str, dst: str, protocol: str, port: int
+) -> None:
+    decision = engine.evaluate_packet(flow(src, dst, protocol, port, tls_verified=True))
+    assert decision.verdict == "DENY"
+    assert decision.rule_id == "DEFAULT-DENY"

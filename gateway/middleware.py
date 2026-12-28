@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import time
@@ -32,16 +33,28 @@ def reset_guardrails() -> None:
     _global_hits.clear()
 
 
+def _valid_ip(raw: str) -> str | None:
+    try:
+        return str(ipaddress.ip_address(raw.strip()))
+    except ValueError:
+        return None
+
+
 def _extract_client_ip(scope: dict) -> str:
+    client = scope.get("client")
+    peer = client[0] if client else "unknown"
+    if not settings.trust_forwarded_for:
+        return peer
     for name, value in scope.get("headers", ()):
         if name.lower() == b"x-forwarded-for":
-            raw = value.decode("latin-1")
+            raw = value.decode("latin-1")[:1024]
             parts = [p.strip() for p in raw.split(",") if p.strip()]
             if parts:
                 # Google Front End appends the verified external client IP last.
-                return parts[-1]
-    client = scope.get("client")
-    return client[0] if client else "unknown"
+                # Anything that is not a literal IP is attacker-controlled: ignore it
+                # so it cannot mint unlimited rate-limit buckets.
+                return _valid_ip(parts[-1]) or peer
+    return peer
 
 
 def _extract_request_id(scope: dict) -> str:
@@ -64,7 +77,11 @@ def _check_bucket(buckets: dict[str, deque[float]], ip: str, limit: int, now: fl
     bucket = buckets.get(ip)
     if bucket is None:
         if len(buckets) >= MAX_IP_BUCKETS:
-            buckets.pop(next(iter(buckets)), None)
+            cutoff = now - RATE_LIMIT_WINDOW_SEC
+            for key in [k for k, q in buckets.items() if not q or q[-1] <= cutoff]:
+                buckets.pop(key, None)
+            if len(buckets) >= MAX_IP_BUCKETS:
+                buckets.pop(next(iter(buckets)), None)
         bucket = deque()
         buckets[ip] = bucket
     else:

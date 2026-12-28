@@ -959,19 +959,45 @@ function renderP02Chart(result, capacityKwh) {
   }
   const maxPrice = Math.max(...prices);
   const minPrice = Math.min(...prices);
-  document.getElementById("p02Chart").innerHTML =
-    `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="NSW1 price, battery state of charge, and hourly charge and discharge chart. Net profit ${fmtAud(result.net_profit_aud)} over ${result.interval_count} intervals.">`
-    + hourTicks.join("")
-    + `<line class="p02-zero" x1="${left}" y1="${yPrice(0).toFixed(1)}" x2="${width - right}" y2="${yPrice(0).toFixed(1)}"></line>`
-    + `<polyline class="p02-price-line" points="${pricePoints}"></polyline>`
-    + `<polyline class="p02-soc-line" points="${socPoints}"></polyline>`
-    + `<text class="p02-axis" x="${left - 6}" y="${(yPrice(maxPrice) + 4).toFixed(1)}" text-anchor="end">$${Math.round(maxPrice).toLocaleString("en-AU")}</text>`
-    + `<text class="p02-axis" x="${left - 6}" y="${(yPrice(minPrice) + 4).toFixed(1)}" text-anchor="end">$${Math.round(minPrice).toLocaleString("en-AU")}</text>`
-    + `<text class="p02-axis" x="${width - right + 6}" y="${top + 4}">100%</text>`
-    + `<text class="p02-axis" x="${width - right + 6}" y="${top + mainH}">0%</text>`
-    + `<line class="p02-zero" x1="${left}" y1="${stripTop + stripH / 2}" x2="${width - right}" y2="${stripTop + stripH / 2}"></line>`
-    + bars
-    + "</svg>";
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs = {}, text) => {
+    const el = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    if (text !== undefined) el.textContent = String(text);
+    return el;
+  };
+  const chart = document.getElementById("p02Chart");
+  chart.textContent = "";
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${width} ${height}`,
+    role: "img",
+    "aria-label": `NSW1 price, battery state of charge, and hourly charge and discharge chart. Net profit ${fmtAud(result.net_profit_aud)} over ${result.interval_count} intervals.`,
+  });
+  for (let minute = 0; minute <= horizon; minute += tickStep) {
+    svg.appendChild(svgEl("line", { class: "p02-grid", x1: x(minute).toFixed(1), y1: top, x2: x(minute).toFixed(1), y2: stripTop + stripH }));
+    svg.appendChild(svgEl("text", { class: "p02-axis", x: x(minute).toFixed(1), y: height - 8, "text-anchor": "middle" }, fmtClock(minute)));
+  }
+  svg.appendChild(svgEl("line", { class: "p02-zero", x1: left, y1: yPrice(0).toFixed(1), x2: width - right, y2: yPrice(0).toFixed(1) }));
+  svg.appendChild(svgEl("polyline", { class: "p02-price-line", points: pricePoints }));
+  svg.appendChild(svgEl("polyline", { class: "p02-soc-line", points: socPoints }));
+  svg.appendChild(svgEl("text", { class: "p02-axis", x: left - 6, y: (yPrice(maxPrice) + 4).toFixed(1), "text-anchor": "end" }, `$${Math.round(maxPrice).toLocaleString("en-AU")}`));
+  svg.appendChild(svgEl("text", { class: "p02-axis", x: left - 6, y: (yPrice(minPrice) + 4).toFixed(1), "text-anchor": "end" }, `$${Math.round(minPrice).toLocaleString("en-AU")}`));
+  svg.appendChild(svgEl("text", { class: "p02-axis", x: width - right + 6, y: top + 4 }, "100%"));
+  svg.appendChild(svgEl("text", { class: "p02-axis", x: width - right + 6, y: top + mainH }, "0%"));
+  svg.appendChild(svgEl("line", { class: "p02-zero", x1: left, y1: stripTop + stripH / 2, x2: width - right, y2: stripTop + stripH / 2 }));
+  for (const bucket of buckets) {
+    const bx = x(bucket.start_minute) + 1;
+    const midY = stripTop + stripH / 2;
+    const disH = (bucket.discharged_kwh / maxBucketKwh) * (stripH / 2);
+    const chgH = (bucket.charged_kwh / maxBucketKwh) * (stripH / 2);
+    const rDis = svgEl("rect", { class: "p02-bar-discharge", x: bx.toFixed(1), y: (midY - disH).toFixed(1), width: barW.toFixed(1), height: disH.toFixed(1) });
+    rDis.appendChild(svgEl("title", {}, `${fmtClock(bucket.start_minute)} discharged ${bucket.discharged_kwh.toFixed(2)} kWh`));
+    const rChg = svgEl("rect", { class: "p02-bar-charge", x: bx.toFixed(1), y: midY.toFixed(1), width: barW.toFixed(1), height: chgH.toFixed(1) });
+    rChg.appendChild(svgEl("title", {}, `${fmtClock(bucket.start_minute)} charged ${bucket.charged_kwh.toFixed(2)} kWh`));
+    svg.appendChild(rDis);
+    svg.appendChild(rChg);
+  }
+  chart.appendChild(svg);
   document.getElementById("p02ChartNote").textContent =
     `Price axis uses a signed square-root scale so a $15,000/MWh spike does not flatten the rest of the day `
     + `(range $${Math.round(minPrice).toLocaleString("en-AU")} to $${Math.round(maxPrice).toLocaleString("en-AU")}/MWh). `
@@ -1841,7 +1867,6 @@ function applyP01Preset(name) {
   }
   document.getElementById("p01Backstop").checked = preset.backstop;
   renderP01Visualizer();
-  initP02();
 }
 
 function showP01Result(pathLabel, status, data) {
@@ -2123,6 +2148,7 @@ function initTabs() {
 /* Initialization */
 document.addEventListener("DOMContentLoaded", () => {
   initTabs();
+  initP02();
   initP03();
   renderSampleButtons();
   renderProjects(SANDBOX_CATALOG);
@@ -2172,8 +2198,21 @@ document.addEventListener("DOMContentLoaded", () => {
     renderProjects(SANDBOX_CATALOG);
   });
 
-  const queryApi = new URLSearchParams(window.location.search).get("api") || GATEWAY_BASE_URL;
-  const sanitized = sanitizeApiUrl(queryApi);
+  const queryParam = new URLSearchParams(window.location.search).get("api");
+  let autoCandidate = GATEWAY_BASE_URL;
+  if (queryParam) {
+    try {
+      const parsedQ = new URL(queryParam);
+      const h = parsedQ.hostname.toLowerCase();
+      const trustedHost =
+        h === "localhost" ||
+        h === "127.0.0.1" ||
+        h.endsWith(".run.app") ||
+        (GATEWAY_BASE_URL && parsedQ.origin === new URL(GATEWAY_BASE_URL).origin);
+      if (trustedHost) autoCandidate = queryParam;
+    } catch (_) {}
+  }
+  const sanitized = sanitizeApiUrl(autoCandidate);
   if (sanitized) {
     document.getElementById("gatewayUrlInput").value = sanitized;
   }

@@ -32,14 +32,14 @@ class BatteryConfig(BaseModel):
     )
     charge_efficiency: float = Field(
         default=0.95,
-        gt=0.0,
+        ge=0.10,
         le=1.0,
         allow_inf_nan=False,
         description="Fraction of grid energy that lands in the battery",
     )
     discharge_efficiency: float = Field(
         default=0.95,
-        gt=0.0,
+        ge=0.10,
         le=1.0,
         allow_inf_nan=False,
         description="Fraction of stored energy delivered to the grid",

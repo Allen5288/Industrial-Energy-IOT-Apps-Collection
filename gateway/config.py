@@ -28,6 +28,8 @@ class Settings:
     ai_allow_live_calls: bool
     ai_daily_request_cap: int
     ai_max_output_tokens: int
+    trust_forwarded_for: bool = True
+    on_cloud_run: bool = False
 
 
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
@@ -61,6 +63,8 @@ def load_settings() -> Settings:
         rate_limit_per_ip_max=_parse_int(os.environ.get("RATE_LIMIT_PER_IP_MAX"), 60, minimum=1),
         write_rate_limit_max=_parse_int(os.environ.get("WRITE_RATE_LIMIT_MAX"), 20, minimum=1),
         rate_limit_global_max=_parse_int(os.environ.get("RATE_LIMIT_GLOBAL_MAX"), 240, minimum=1),
+        trust_forwarded_for=_parse_bool(os.environ.get("TRUST_FORWARDED_FOR"), default=True),
+        on_cloud_run=bool(os.environ.get("K_SERVICE")),
         llm_provider=os.environ.get("LLM_PROVIDER", "sample").strip().lower() or "sample",
         ai_allow_live_calls=_parse_bool(os.environ.get("AI_ALLOW_LIVE_CALLS"), default=False),
         ai_daily_request_cap=_parse_int(os.environ.get("AI_DAILY_REQUEST_CAP"), 100, minimum=0),

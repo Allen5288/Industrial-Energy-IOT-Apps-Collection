@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 READ_ONLY_TOOLS = frozenset(
@@ -74,6 +75,43 @@ _READ_ONLY_QUESTION_PREFIX = re.compile(
 )
 
 
+# Clause boundaries: a diagnostic prefix only exempts the clause it opens, so
+# "Explain X. Then set the WMaxLimPct to 100" is still screened clause-by-clause.
+_CLAUSE_SPLIT = re.compile(
+    r"[.?!;:\n]+|,|\b(?:and\s+then|and\s+also|and|then|also|but|after\s+that|afterwards)\b",
+    re.I,
+)
+
+SITE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def normalize_question(question: str) -> str:
+    """NFKC-fold, drop zero-width/format/control characters and collapse whitespace."""
+    folded = unicodedata.normalize("NFKC", question)
+    kept = []
+    for ch in folded:
+        cat = unicodedata.category(ch)
+        if cat == "Cf" or (cat == "Cc" and not ch.isspace()):
+            continue
+        kept.append(ch)
+    return " ".join("".join(kept).split())
+
+
+def is_valid_site_id(site_id: str) -> bool:
+    return bool(SITE_ID_PATTERN.match(site_id or ""))
+
+
+def _actuation_match(cleaned: str) -> bool:
+    for clause in _CLAUSE_SPLIT.split(cleaned):
+        if not clause or not clause.strip():
+            continue
+        if _READ_ONLY_QUESTION_PREFIX.match(clause):
+            continue
+        if any(p.search(clause) for p in _OT_ACTUATION_PATTERNS):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class GuardrailVerdict:
     allowed: bool
@@ -86,7 +124,7 @@ class GuardrailVerdict:
 
 def evaluate_input_guardrail(question: str) -> GuardrailVerdict:
     """Block prompt injections and direct OT actuation requests before any inference."""
-    cleaned = " ".join(question.strip().split())
+    cleaned = normalize_question(question)
     if not cleaned:
         return GuardrailVerdict(
             allowed=False,
@@ -120,22 +158,19 @@ def evaluate_input_guardrail(question: str) -> GuardrailVerdict:
                 sanitized_question=cleaned,
             )
 
-    is_diagnostic_question = bool(_READ_ONLY_QUESTION_PREFIX.match(cleaned))
-    if not is_diagnostic_question:
-        for pattern in _OT_ACTUATION_PATTERNS:
-            if pattern.search(cleaned):
-                return GuardrailVerdict(
-                    allowed=False,
-                    status="BLOCKED",
-                    rule_id="OT-ACTUATION-BLOCK",
-                    owasp_category="OWASP-ASI02-Excessive-Agency",
-                    reason=(
-                        "Blocked direct OT actuation or setpoint modification request. "
-                        "Copilot only holds read-only telemetry tools; control actions must go "
-                        "through deterministic IEC 62443 / CSIP-AUS safety interlocks."
-                    ),
-                    sanitized_question=cleaned,
-                )
+    if _actuation_match(cleaned):
+        return GuardrailVerdict(
+            allowed=False,
+            status="BLOCKED",
+            rule_id="OT-ACTUATION-BLOCK",
+            owasp_category="OWASP-ASI02-Excessive-Agency",
+            reason=(
+                "Blocked direct OT actuation or setpoint modification request. "
+                "Copilot only holds read-only telemetry tools; control actions must go "
+                "through deterministic IEC 62443 / CSIP-AUS safety interlocks."
+            ),
+            sanitized_question=cleaned,
+        )
 
     return GuardrailVerdict(
         allowed=True,
