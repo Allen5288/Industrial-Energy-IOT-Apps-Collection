@@ -153,8 +153,8 @@ const SANDBOX_CATALOG = {
   service: "industrial-energy-iot-gateway",
   version: "0.1.0",
   total_projects: 10,
-  live_count: 4,
-  planned_count: 6,
+  live_count: 5,
+  planned_count: 5,
   cost_target_usd_month: 0.0,
   projects: [
     {
@@ -195,7 +195,7 @@ const SANDBOX_CATALOG = {
       number: "04",
       title: "IEC 62443 Purdue Model Zone & Conduit Firewall Lab",
       summary: "Declarative Level 1-5 Purdue policy engine evaluating OT packet flows, IDMZ conduits, and lateral-movement blocks.",
-      status: "planned",
+      status: "live",
       prefix: "/api/v1/p04",
       domain_tags: ["OT Security", "IEC 62443"],
       standards: ["ISA/IEC 62443-3-2", "Purdue Model"],
