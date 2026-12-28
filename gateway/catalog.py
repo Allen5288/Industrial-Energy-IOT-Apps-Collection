@@ -86,12 +86,13 @@ PROJECT_CATALOG: list[dict[str, Any]] = [
             "Declarative Level 1–5 Purdue policy engine evaluating OT packet flows, "
             "IDMZ conduits, lateral-movement blocks, and zone risk scores."
         ),
-        "status": "planned",
+        "status": "live",
         "prefix": "/api/v1/p04",
         "domain_tags": ["OT Security", "IEC 62443"],
         "standards": ["ISA/IEC 62443-3-2", "Purdue Model"],
         "sydney_employers": ["Transgrid", "Ausgrid", "Sydney Water", "AirTrunk", "NEXTDC"],
         "endpoints": [
+            "GET /api/v1/p04/status",
             "GET /api/v1/p04/topology",
             "POST /api/v1/p04/evaluate-packet",
             "POST /api/v1/p04/attack-sim",
