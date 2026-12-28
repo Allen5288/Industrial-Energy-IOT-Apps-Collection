@@ -19,11 +19,13 @@ from gateway.middleware import SecurityAndGuardrailMiddleware, SecurityHeadersMi
 p01_router = load_project_router("p01", "01-csip-aus-doe-enforcer")
 p02_router = load_project_router("p02", "02-aemo-nsw1-battery-optimizer")
 p03_router = load_project_router("p03", "03-sunspec-modbus-edge-gateway")
+p04_router = load_project_router("p04", "04-iec62443-purdue-firewall-lab")
 
 ACTIVE_PROJECT_MODULES = [
     "01-csip-aus-doe-enforcer",
     "02-aemo-nsw1-battery-optimizer",
     "03-sunspec-modbus-edge-gateway",
+    "04-iec62443-purdue-firewall-lab",
     "10-guarded-ai-ot-copilot",
 ]
 
@@ -83,6 +85,7 @@ async def validation_error_handler(
 app.include_router(p01_router)
 app.include_router(p02_router)
 app.include_router(p03_router)
+app.include_router(p04_router)
 app.include_router(ai_router)
 
 

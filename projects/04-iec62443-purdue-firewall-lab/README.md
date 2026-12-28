@@ -1,9 +1,9 @@
 # Project 04 — IEC 62443 Purdue Model Zone & Conduit Firewall Lab
 
-**Status:** In progress (Day 1 of 5 — zone/conduit policy engine & rule matcher)
+**Status:** In progress (Day 2 of 5 — FastAPI endpoints on the shared gateway)
 **Standards:** ISA/IEC 62443-3-2 (zones & conduits), Purdue Enterprise
 Reference Architecture (Levels 1–4 plus the 3.5 industrial DMZ)
-**API prefix (from Day 2):** `/api/v1/p04`
+**API prefix:** `/api/v1/p04` (live on the shared gateway)
 
 A declarative lab for the segmentation question every OT network
 review asks: *which flows may cross between which zones, on which
@@ -11,9 +11,9 @@ conduit, and what happens to everything else?* Day 1 builds the
 policy itself as pure, tested code — five Purdue zones, the
 conduits between adjacent levels, an ordered firewall rule table
 with default-deny, a deterministic zone risk score, and
-dual-homed host detection. No router yet: the gateway endpoints
-land on Day 2, so this project correctly stays Planned in the
-root README and catalog until then.
+dual-homed host detection. Day 2 mounts that engine on the shared
+gateway, so the project is now Live in the root README and
+catalog; the interactive Purdue diagram packet tester is Day 4.
 
 ## The model
 
@@ -80,6 +80,54 @@ Worked examples (all pinned by tests):
 | `L2 -> L1` Modbus TCP 1502 | DENY | `DEFAULT-DENY` |
 | `L1 -> L2` Modbus TCP 502 | DENY | `DEFAULT-DENY` (field may not initiate control upwards) |
 
+## Endpoints (Day 2)
+
+| Endpoint | What it does |
+| :--- | :--- |
+| `GET /api/v1/p04/status` | Project, zone IDs, conduit/rule counts, scenario names, endpoint list |
+| `GET /api/v1/p04/topology` | Five zones, eight adjacent-only conduits, the ordered rule table, `default_verdict: DENY`, baseline zone risk scores |
+| `POST /api/v1/p04/evaluate-packet` | Judge one described flow; echoes the flow beside the decision |
+| `POST /api/v1/p04/attack-sim` | Run a named four-step lateral-movement scenario |
+
+A well-formed flow always gets **200** with an `ALLOW` or `DENY`
+decision — a deny is an answer with a rule citation, not an HTTP
+error. A malformed body (unknown zone or protocol, port outside
+1–65535, unknown field) is a **422**. `direction` defaults to
+`outbound` and `tls_verified` to `false`, so the safe reading is
+the default: an IDMZ-to-cloud HTTPS flow that forgets to claim
+verified TLS is denied, fail closed, citing
+`ALLOW-IDMZ-CLOUD-EGRESS`.
+
+```bash
+curl -s -X POST "$GATEWAY/api/v1/p04/evaluate-packet" \
+  -H 'Content-Type: application/json' \
+  -d '{"src_zone":"L4_CLOUD_IT","dst_zone":"L1_FIELD_OT",
+       "protocol":"modbus_tcp","port":502}'
+# -> decision.verdict DENY, rule DENY-SKIP-IDMZ-TO-FIELD,
+#    conduit_id null (no such conduit exists)
+```
+
+`POST /attack-sim` takes `{"scenario": "cloud_to_plc"}` (the
+default) or `{"scenario": "vendor_remote_access"}`; an unknown
+name is a 422. Each scenario is four described flows judged by
+the same matcher, including one legitimate flow for contrast, and
+the response reports `blocked_at_step` (first DENY),
+`allowed_steps`/`blocked_steps`, and `chain_reaches_field` —
+true only for an *unbroken* run of ALLOWs into L1, so an allowed
+contrast step after a block (legitimate SCADA polling) cannot be
+misread as the attacker reaching the field. In `cloud_to_plc` the
+cloud reaches the IDMZ portal, is blocked skipping the IDMZ into
+site ops at step 2, and the direct Modbus probe is denied at
+step 3, while IDMZ-to-cloud MQTTS egress stays allowed. In
+`vendor_remote_access` the brokered jump-host session into site
+ops is allowed, then interactive RDP onto SCADA and SSH onto a
+field device are both denied. Day 3 adds the adversarial bypass
+tests around these scenarios.
+
+The router is stateless — the policy is declarative, so every
+answer is a pure function of the request and a cold start changes
+nothing.
+
 ## Risk score and dual-homed hosts
 
 `zone_risk_score(zone, dual_homed_hosts=…, plaintext_flows=…,
@@ -95,7 +143,7 @@ scenarios on these two checks.
 ## Run it
 
 ```bash
-python -m pytest tests/test_p04_purdue_policy.py -q
+python -m pytest tests/test_p04_purdue_policy.py tests/test_p04_router.py -q
 ```
 
 The project folder is numbered, so the tests load `models.py` /
@@ -108,23 +156,27 @@ gateway is `GET /health` only. Cost guardrails are unchanged:
 
 - [x] **Day 1** — Zone/conduit policy engine & rule matcher
   (`models.py`, `engine.py`, tests)
-- [ ] **Day 2** — FastAPI endpoints (`GET /api/v1/p04/topology`,
+- [x] **Day 2** — FastAPI endpoints (`GET /api/v1/p04/topology`,
   `POST /api/v1/p04/evaluate-packet`, `POST /api/v1/p04/attack-sim`)
   + gateway/catalog wiring
 - [ ] **Day 3** — Lateral-movement & bypass-detection tests
 - [ ] **Day 4** — Interactive Purdue diagram packet tester in `docs/`
 - [ ] **Day 5** — Docs & IEC 62443 mapping, case close
 
-## Honest limits (Day 1)
+## Honest limits (Day 2)
 
 - This evaluates *described* flows. There is no packet capture, no
   real firewall, and no wire inspection at any stage of the lab.
-- `tls_verified` is a caller claim in Day 1; nothing verifies a
+- `tls_verified` is a caller claim; nothing verifies a
   certificate chain here (that is Project 08 territory). Day 3
   tests spoofed claims at the API boundary.
 - Intra-zone traffic is allowed, with a warning for legacy control
   protocols; zone-internal micro-segmentation is out of scope.
 - The risk score is a heuristic for discussion, not a 62443-3-2
   risk assessment or security-level determination.
-- No endpoint exists yet, so there is nothing live to probe for
-  Project 04 until the Day 2 router lands.
+- The endpoints have no authentication and need none for
+  described-flow simulation, but they must never be wired to a
+  real firewall or plant network as a control path.
+- Attack scenarios are fixed teaching chains, not a penetration
+  test; Day 3 stresses the boundary, it does not prove a real
+  network safe.

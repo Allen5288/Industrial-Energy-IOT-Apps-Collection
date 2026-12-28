@@ -1,12 +1,13 @@
 """Pydantic contracts for Project 04: IEC 62443 Purdue firewall lab.
 
-Day 1 is the zone/conduit policy engine and rule matcher only:
-these models describe the five Purdue zones, the conduits between
-them, one simulated packet/flow to evaluate, and the ALLOW/DENY
-decision with its rule citation. The FastAPI router
-(``/api/v1/p04/topology``, ``/evaluate-packet``, ``/attack-sim``)
-arrives on Day 2, so nothing here opens a socket or touches a real
-firewall.
+Day 1 built the zone/conduit policy engine and rule matcher;
+Day 2 mounts it on the shared gateway (``/api/v1/p04/status``,
+``/topology``, ``/evaluate-packet``, ``/attack-sim``). These models
+describe the five Purdue zones, the conduits between them, one
+simulated packet/flow to evaluate, the ALLOW/DENY decision with
+its rule citation, and the named lateral-movement scenarios.
+Nothing here opens a socket or touches a real firewall: flows are
+described, never captured or sent.
 """
 
 from __future__ import annotations
@@ -138,3 +139,120 @@ class ZoneRisk(BaseModel):
     score: int = Field(ge=0, le=100)
     band: str
     factors: list[str]
+
+
+class AttackScenario(StrEnum):
+    """Named lateral-movement scenarios for ``POST /attack-sim``.
+
+    Each scenario is a fixed, deterministic four-step chain of
+    described flows (see ``engine.py``). Day 3 adds the adversarial
+    bypass tests around them; the scenario set stays closed so an
+    unknown name is a 422, not a silent default.
+    """
+
+    CLOUD_TO_PLC = "cloud_to_plc"
+    VENDOR_REMOTE_ACCESS = "vendor_remote_access"
+
+
+class ProtocolPortPair(BaseModel):
+    """One exact allowed (protocol, port) pair on a conduit.
+
+    Pairs are published alongside the protocol/port sets because
+    the sets alone imply a cross-product: HTTPS on 8883 and MQTTS
+    on 443 are not allowed just because both protocols and both
+    ports appear on the egress rule.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    protocol: Protocol
+    port: int = Field(ge=1, le=65_535)
+
+
+class FirewallRuleView(BaseModel):
+    """One ordered policy rule as published by ``GET /topology``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rule_id: str
+    verdict: Verdict
+    src_zone: ZoneId | None
+    dst_zone: ZoneId | None
+    protocols: list[Protocol] | None
+    ports: list[int] | None
+    pairs: list[ProtocolPortPair] | None
+    direction: Direction | None
+    requires_tls: bool
+    reason: str
+
+
+class TopologyResponse(BaseModel):
+    """Zones, conduits, rules and baseline zone risk, in one read."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project: str
+    status: str
+    zones: list[Zone]
+    conduits: list[Conduit]
+    rules: list[FirewallRuleView]
+    default_verdict: Verdict
+    zone_risk: list[ZoneRisk]
+    citation: str
+
+
+class EvaluatePacketResponse(BaseModel):
+    """The submitted flow echoed back beside its decision.
+
+    Echoing the flow matters for the Day 4 packet tester: the UI
+    can render exactly what was judged, including the defaults
+    (``direction=outbound``, ``tls_verified=false``) the caller
+    left implicit.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    flow: PacketFlow
+    decision: PolicyDecision
+
+
+class AttackSimRequest(BaseModel):
+    """Which named scenario to run. Defaults to the cloud probe."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scenario: AttackScenario = AttackScenario.CLOUD_TO_PLC
+
+
+class AttackStepResult(BaseModel):
+    """One step of a scenario: the flow tried and the verdict."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    step: int = Field(ge=1)
+    title: str
+    flow: PacketFlow
+    decision: PolicyDecision
+    blocked: bool
+
+
+class AttackSimResponse(BaseModel):
+    """A whole scenario run, with where the chain first breaks.
+
+    ``blocked_at_step`` is the first DENY in the chain (``None``
+    if every step was allowed). ``chain_reaches_field`` is only
+    true when an unbroken run of ALLOWs reaches L1: a later
+    allowed step after a block (e.g. legitimate SCADA polling)
+    does not mean the attacker got there.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    scenario: AttackScenario
+    steps: list[AttackStepResult]
+    blocked_at_step: int | None
+    allowed_steps: int = Field(ge=0)
+    blocked_steps: int = Field(ge=0)
+    chain_reaches_field: bool
+    summary: str
+    citation: str
