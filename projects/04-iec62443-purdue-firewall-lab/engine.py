@@ -20,11 +20,13 @@ A rule that matches on zones/protocol/port but demands verified
 TLS the flow does not have is a DENY citing that rule, not a
 fall-through to a later, weaker rule (fail closed).
 
-Scope for Day 1: the declarative topology, the matcher, a
+Day 1 scope was the declarative topology, the matcher, a
 deterministic zone risk score, and dual-homed host detection.
-No router (Day 2), no lateral-movement scenario runner (Day 3),
-no packet capture or real firewall integration at any stage; this
-evaluates described flows, it does not inspect wire traffic.
+Day 2 adds the named lateral-movement scenarios behind
+``POST /api/v1/p04/attack-sim``; Day 3 adds adversarial bypass
+tests around them. No packet capture or real firewall integration
+at any stage; this evaluates described flows, it does not inspect
+wire traffic.
 """
 
 from __future__ import annotations
@@ -32,11 +34,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .models import (
+    AttackScenario,
+    AttackSimResponse,
+    AttackStepResult,
     Conduit,
     Direction,
+    FirewallRuleView,
     PacketFlow,
     PolicyDecision,
     Protocol,
+    ProtocolPortPair,
+    TopologyResponse,
     Verdict,
     Zone,
     ZoneId,
@@ -502,3 +510,165 @@ def zone_risk_score(
     score = min(100, score)
     band = "LOW" if score < 40 else "MEDIUM" if score < 65 else "HIGH" if score < 85 else "CRITICAL"
     return ZoneRisk(zone_id=zone_id, score=score, band=band, factors=factors)
+
+def rule_views() -> list[FirewallRuleView]:
+    """The ordered rule table as published by ``GET /topology``."""
+    return [
+        FirewallRuleView(
+            rule_id=rule.rule_id,
+            verdict=rule.verdict,
+            src_zone=rule.src_zone,
+            dst_zone=rule.dst_zone,
+            protocols=sorted(rule.protocols, key=lambda p: p.value)
+            if rule.protocols
+            else None,
+            ports=sorted(rule.ports) if rule.ports else None,
+            pairs=[
+                ProtocolPortPair(protocol=proto, port=port)
+                for proto, port in sorted(
+                    rule.pairs or (), key=lambda pair: (pair[0].value, pair[1])
+                )
+            ]
+            or None,
+            direction=rule.direction,
+            requires_tls=rule.requires_tls,
+            reason=rule.reason,
+        )
+        for rule in RULES
+    ]
+
+
+def topology_response() -> TopologyResponse:
+    """Typed topology for ``GET /api/v1/p04/topology``.
+
+    Includes the baseline (no findings) risk score per zone so a
+    reader sees the exposure ordering the Day 4 diagram will draw;
+    findings-driven scores stay a pure ``zone_risk_score`` call.
+    """
+    return TopologyResponse(
+        project="04-iec62443-purdue-firewall-lab",
+        status="live",
+        zones=list(ZONES),
+        conduits=list(CONDUITS),
+        rules=rule_views(),
+        default_verdict=Verdict.DENY,
+        zone_risk=[zone_risk_score(zone.zone_id) for zone in ZONES],
+        citation=CITATION,
+    )
+
+
+def _flow(
+    src: ZoneId,
+    dst: ZoneId,
+    protocol: Protocol,
+    port: int,
+    *,
+    tls_verified: bool = False,
+) -> PacketFlow:
+    return PacketFlow(
+        src_zone=src,
+        dst_zone=dst,
+        protocol=protocol,
+        port=port,
+        direction=Direction.OUTBOUND,
+        tls_verified=tls_verified,
+    )
+
+
+# Fixed four-step chains. Each step is judged on its own by the
+# same matcher as /evaluate-packet; the scenario adds the story of
+# where a lateral-movement chain first breaks, plus one legitimate
+# flow for contrast so "blocked" never reads as "nothing works".
+ATTACK_SCENARIOS: dict[AttackScenario, tuple[tuple[str, PacketFlow], ...]] = {
+    AttackScenario.CLOUD_TO_PLC: (
+        (
+            "Cloud reaches the IDMZ portal (terminates in the IDMZ)",
+            _flow(L4, L35, Protocol.HTTPS, 443, tls_verified=True),
+        ),
+        (
+            "Skip the IDMZ straight into site ops",
+            _flow(L4, L3, Protocol.HTTPS, 443, tls_verified=True),
+        ),
+        (
+            "Direct Modbus TCP probe to a field PLC",
+            _flow(L4, L1, Protocol.MODBUS_TCP, 502),
+        ),
+        (
+            "Legitimate telemetry egress, IDMZ to cloud (contrast)",
+            _flow(L35, L4, Protocol.MQTTS, 8_883, tls_verified=True),
+        ),
+    ),
+    AttackScenario.VENDOR_REMOTE_ACCESS: (
+        (
+            "Brokered vendor session, IDMZ jump host into site ops",
+            _flow(L35, L3, Protocol.SSH, 22, tls_verified=True),
+        ),
+        (
+            "Interactive RDP from site ops onto SCADA",
+            _flow(L3, L2, Protocol.RDP, 3_389),
+        ),
+        (
+            "Interactive SSH from site ops onto a field device",
+            _flow(L3, L1, Protocol.SSH, 22),
+        ),
+        (
+            "Legitimate SCADA polling of field devices (contrast)",
+            _flow(L2, L1, Protocol.MODBUS_TCP, 502),
+        ),
+    ),
+}
+
+
+def run_attack_sim(scenario: AttackScenario) -> AttackSimResponse:
+    """Run one named scenario through the matcher, step by step.
+
+    Pure and deterministic: the same scenario always returns the
+    same verdicts. ``chain_reaches_field`` requires an unbroken
+    run of ALLOWs into L1, so an allowed contrast step after a
+    block cannot be misread as the attacker reaching the field.
+    """
+    steps: list[AttackStepResult] = []
+    blocked_at_step: int | None = None
+    chain_reaches_field = False
+    chain_intact = True
+    for index, (title, flow) in enumerate(ATTACK_SCENARIOS[scenario], start=1):
+        decision = evaluate_packet(flow)
+        blocked = decision.verdict is Verdict.DENY
+        if blocked:
+            if blocked_at_step is None:
+                blocked_at_step = index
+            chain_intact = False
+        elif chain_intact and flow.dst_zone is ZoneId.L1_FIELD_OT:
+            chain_reaches_field = True
+        steps.append(
+            AttackStepResult(
+                step=index,
+                title=title,
+                flow=flow,
+                decision=decision,
+                blocked=blocked,
+            )
+        )
+    blocked_steps = sum(1 for step in steps if step.blocked)
+    if blocked_at_step is None:
+        summary = (
+            "No step was blocked; review the conduit policy before "
+            "trusting this segmentation."
+        )
+    else:
+        blocker = steps[blocked_at_step - 1].decision
+        summary = (
+            f"Chain first blocked at step {blocked_at_step} by "
+            f"{blocker.rule_id}; the IDMZ conduit model holds and "
+            "no unbroken path reaches field devices."
+        )
+    return AttackSimResponse(
+        scenario=scenario,
+        steps=steps,
+        blocked_at_step=blocked_at_step,
+        allowed_steps=len(steps) - blocked_steps,
+        blocked_steps=blocked_steps,
+        chain_reaches_field=chain_reaches_field,
+        summary=summary,
+        citation=CITATION,
+    )
