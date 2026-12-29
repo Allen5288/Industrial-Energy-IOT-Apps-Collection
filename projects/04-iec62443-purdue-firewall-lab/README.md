@@ -1,6 +1,6 @@
 # Project 04 — IEC 62443 Purdue Model Zone & Conduit Firewall Lab
 
-**Status:** In progress (Day 2 of 5 — FastAPI endpoints on the shared gateway)
+**Status:** In progress (Day 3 of 5 — lateral-movement & bypass tests)
 **Standards:** ISA/IEC 62443-3-2 (zones & conduits), Purdue Enterprise
 Reference Architecture (Levels 1–4 plus the 3.5 industrial DMZ)
 **API prefix:** `/api/v1/p04` (live on the shared gateway)
@@ -13,7 +13,8 @@ conduits between adjacent levels, an ordered firewall rule table
 with default-deny, a deterministic zone risk score, and
 dual-homed host detection. Day 2 mounts that engine on the shared
 gateway, so the project is now Live in the root README and
-catalog; the interactive Purdue diagram packet tester is Day 4.
+catalog. Day 3 attacks that boundary adversarially (below); the
+interactive Purdue diagram packet tester is Day 4.
 
 ## The model
 
@@ -121,12 +122,39 @@ site ops at step 2, and the direct Modbus probe is denied at
 step 3, while IDMZ-to-cloud MQTTS egress stays allowed. In
 `vendor_remote_access` the brokered jump-host session into site
 ops is allowed, then interactive RDP onto SCADA and SSH onto a
-field device are both denied. Day 3 adds the adversarial bypass
-tests around these scenarios.
+field device are both denied.
 
 The router is stateless — the policy is declarative, so every
 answer is a pure function of the request and a cold start changes
 nothing.
+
+## Bypass tests (Day 3)
+
+`tests/test_p04_bypass.py` treats the policy as an attacker
+would. The load-bearing test is exhaustive: all 5x5 zone pairs
+x 11 protocols x 14 ports (every rule port plus classic bypass
+ports) x both directions x both TLS claims — 15,400 described
+flows — must match an explicit 15-tuple cross-zone allow-list
+exactly. A non-adjacent pair denies with no conduit whatever it
+carries, plaintext HTTP and interactive remote access to SCADA/
+field always deny, and a future rule edit that quietly widens a
+conduit fails this test before it ships.
+
+Named cases sit on top of the matrix: inbound-initiated and
+reversed versions of every legitimate flow, DNS/syslog
+exfiltration channels out of OT, an IDMZ host reaching past site
+ops, site ops reaching past SCADA to the field, spoofed
+source-zone claims (only claiming SCADA makes Modbus to L1
+allowable, warning attached), TLS claims that rescue nothing,
+dual-homed bridges including a three-zone IDMZ-straddling span,
+and capped risk-score bumps under finding floods.
+
+Malformed packets at the API boundary are 422, never coerced:
+`port` and `tls_verified` are strict-typed in `models.py`, so
+`"443"`, `443.0`, `true` as a port, `"true"` or `1` as a TLS
+claim, wrong-case zone/protocol/direction values, nulls, and
+smuggled extra fields such as `authenticated_as` are all
+rejected instead of being normalised into an ALLOW.
 
 ## Risk score and dual-homed hosts
 
@@ -137,13 +165,12 @@ LOW/MEDIUM/HIGH/CRITICAL band). It is not an IEC 62443
 security-level (SL) claim. `detect_dual_homed(host_zones)` flags
 hosts attached to two zones: adjacent-zone bridges as an unpoliced
 path, and non-adjacent spans (e.g. one host in both `L4` and `L2`)
-as an outright IDMZ bypass. Day 3 builds the lateral-movement
-scenarios on these two checks.
+as an outright IDMZ bypass.
 
 ## Run it
 
 ```bash
-python -m pytest tests/test_p04_purdue_policy.py tests/test_p04_router.py -q
+python -m pytest tests/test_p04_purdue_policy.py tests/test_p04_router.py tests/test_p04_bypass.py -q
 ```
 
 The project folder is numbered, so the tests load `models.py` /
@@ -159,17 +186,21 @@ gateway is `GET /health` only. Cost guardrails are unchanged:
 - [x] **Day 2** — FastAPI endpoints (`GET /api/v1/p04/topology`,
   `POST /api/v1/p04/evaluate-packet`, `POST /api/v1/p04/attack-sim`)
   + gateway/catalog wiring
-- [ ] **Day 3** — Lateral-movement & bypass-detection tests
+- [x] **Day 3** — Lateral-movement & bypass-detection tests
+  (`tests/test_p04_bypass.py`, strict packet typing in `models.py`)
 - [ ] **Day 4** — Interactive Purdue diagram packet tester in `docs/`
 - [ ] **Day 5** — Docs & IEC 62443 mapping, case close
 
-## Honest limits (Day 2)
+## Honest limits (Day 3)
 
 - This evaluates *described* flows. There is no packet capture, no
   real firewall, and no wire inspection at any stage of the lab.
-- `tls_verified` is a caller claim; nothing verifies a
-  certificate chain here (that is Project 08 territory). Day 3
-  tests spoofed claims at the API boundary.
+- `tls_verified` and `src_zone` are caller claims; nothing
+  verifies a certificate chain or binds a flow to a real host
+  identity here (that is Project 08 territory). The Day 3 tests
+  pin exactly what a spoofed claim can and cannot buy: claiming
+  to be SCADA is the only way Modbus reaches L1, and it always
+  carries the unauthenticated-protocol warning.
 - Intra-zone traffic is allowed, with a warning for legacy control
   protocols; zone-internal micro-segmentation is out of scope.
 - The risk score is a heuristic for discussion, not a 62443-3-2
@@ -178,5 +209,6 @@ gateway is `GET /health` only. Cost guardrails are unchanged:
   described-flow simulation, but they must never be wired to a
   real firewall or plant network as a control path.
 - Attack scenarios are fixed teaching chains, not a penetration
-  test; Day 3 stresses the boundary, it does not prove a real
-  network safe.
+  test; the exhaustive matrix proves the *policy table* admits
+  only the 15 allow-listed tuples, not that a real network
+  implements this table.
