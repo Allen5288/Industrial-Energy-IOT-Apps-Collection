@@ -2,7 +2,9 @@
 
 Day 1 built the zone/conduit policy engine and rule matcher;
 Day 2 mounts it on the shared gateway (``/api/v1/p04/status``,
-``/topology``, ``/evaluate-packet``, ``/attack-sim``). These models
+``/topology``, ``/evaluate-packet``, ``/attack-sim``); Day 3
+hardens the packet contract against malformed/coerced types and
+adds the lateral-movement bypass tests. These models
 describe the five Purdue zones, the conduits between them, one
 simulated packet/flow to evaluate, the ALLOW/DENY decision with
 its rule citation, and the named lateral-movement scenarios.
@@ -105,6 +107,12 @@ class PacketFlow(BaseModel):
     certificate (mTLS where the rule demands it), not merely
     "port 443 was used". It is a claim the caller makes; Day 3
     adversarial tests cover spoofed claims at the API boundary.
+
+    ``port`` and ``tls_verified`` are strict-typed: a malformed
+    packet carrying ``"443"``, ``443.0`` or ``"true"`` is a 422,
+    not a value to coerce into an ALLOW. Enum fields stay exact
+    and case-sensitive, and unknown fields are forbidden, so no
+    identity claim can be smuggled past the contract either.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -112,9 +120,9 @@ class PacketFlow(BaseModel):
     src_zone: ZoneId
     dst_zone: ZoneId
     protocol: Protocol
-    port: int = Field(ge=1, le=65_535)
+    port: int = Field(ge=1, le=65_535, strict=True)
     direction: Direction = Direction.OUTBOUND
-    tls_verified: bool = False
+    tls_verified: bool = Field(default=False, strict=True)
 
 
 class PolicyDecision(BaseModel):
@@ -145,7 +153,7 @@ class AttackScenario(StrEnum):
     """Named lateral-movement scenarios for ``POST /attack-sim``.
 
     Each scenario is a fixed, deterministic four-step chain of
-    described flows (see ``engine.py``). Day 3 adds the adversarial
+    described flows (see ``engine.py``). Day 3 added the adversarial
     bypass tests around them; the scenario set stays closed so an
     unknown name is a 422, not a silent default.
     """
