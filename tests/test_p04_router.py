@@ -254,6 +254,6 @@ def test_progress_and_readme_guards() -> None:
     assert "AI_ALLOW_LIVE_CALLS=false" in readme
     assert "GET /health" in readme
     assert "/healthz" not in readme
-    assert "Day 3 of 5" in readme
+    assert "Day 4 of 5" in readme
     assert "- [x] **Day 2**" in readme
     assert "- [x] **Day 3**" in readme
