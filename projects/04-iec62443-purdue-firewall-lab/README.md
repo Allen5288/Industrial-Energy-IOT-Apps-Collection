@@ -1,6 +1,6 @@
 # Project 04 — IEC 62443 Purdue Model Zone & Conduit Firewall Lab
 
-**Status:** In progress (Day 3 of 5 — lateral-movement & bypass tests)
+**Status:** In progress (Day 4 of 5 — interactive Purdue diagram packet tester)
 **Standards:** ISA/IEC 62443-3-2 (zones & conduits), Purdue Enterprise
 Reference Architecture (Levels 1–4 plus the 3.5 industrial DMZ)
 **API prefix:** `/api/v1/p04` (live on the shared gateway)
@@ -13,8 +13,9 @@ conduits between adjacent levels, an ordered firewall rule table
 with default-deny, a deterministic zone risk score, and
 dual-homed host detection. Day 2 mounts that engine on the shared
 gateway, so the project is now Live in the root README and
-catalog. Day 3 attacks that boundary adversarially (below); the
-interactive Purdue diagram packet tester is Day 4.
+catalog. Day 3 attacks that boundary adversarially (below), and Day 4
+puts the policy on the showcase page as an interactive Purdue
+diagram packet tester.
 
 ## The model
 
@@ -156,6 +157,35 @@ claim, wrong-case zone/protocol/direction values, nulls, and
 smuggled extra fields such as `authenticated_as` are all
 rejected instead of being normalised into an ALLOW.
 
+## Showcase packet tester (Day 4)
+
+The `docs/` workbench gains a **P04: Purdue Firewall Lab** tab.
+The right-hand diagram draws the five zones top-down (L4 cloud/IT
+to L1 field OT) with the conduit descriptions between adjacent
+levels and the baseline zone risk from `GET /api/v1/p04/topology`;
+the L3.5 IDMZ is drawn dashed as the only bridge. The tester
+describes one flow — source/destination zone, protocol, port,
+who initiates, verified-TLS claim — and posts it to
+`POST /api/v1/p04/evaluate-packet`, highlighting the source zone
+and colouring the destination by verdict, with the deciding rule
+and conduit (or "none — no such conduit") beside the diagram.
+Presets cover the teaching cases: cloud-to-PLC Modbus denied,
+IDMZ MQTTS egress allowed, the same egress without verified TLS
+denied fail-closed, SCADA polling allowed with its legacy-protocol
+warning, vendor RDP onto SCADA denied, and plaintext HTTP denied.
+Two buttons run `POST /api/v1/p04/attack-sim` for
+`cloud_to_plc` and `vendor_remote_access` and list each step's
+verdict and rule.
+
+Offline, the Browser Sandbox mirrors the policy in the tab: the
+same zones, conduits, ordered rule table with exact
+(protocol, port) pairs, TLS fail-closed behaviour, warnings and
+attack scenarios, so a sandbox decision is the decision the
+gateway would give for the same described flow. A gateway 422
+(malformed packet description) is shown as-is and never replaced
+by a sandbox decision. `tests/test_p04_showcase_ui.py` pins the
+tab wiring, the endpoints called, and the sandbox mirror anchors.
+
 ## Risk score and dual-homed hosts
 
 `zone_risk_score(zone, dual_homed_hosts=…, plaintext_flows=…,
@@ -188,10 +218,10 @@ gateway is `GET /health` only. Cost guardrails are unchanged:
   + gateway/catalog wiring
 - [x] **Day 3** — Lateral-movement & bypass-detection tests
   (`tests/test_p04_bypass.py`, strict packet typing in `models.py`)
-- [ ] **Day 4** — Interactive Purdue diagram packet tester in `docs/`
+- [x] **Day 4** — Interactive Purdue diagram packet tester in `docs/`
 - [ ] **Day 5** — Docs & IEC 62443 mapping, case close
 
-## Honest limits (Day 3)
+## Honest limits (Day 4)
 
 - This evaluates *described* flows. There is no packet capture, no
   real firewall, and no wire inspection at any stage of the lab.
