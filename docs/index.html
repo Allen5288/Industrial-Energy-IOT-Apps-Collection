@@ -90,7 +90,7 @@
     <div class="sec-head">
       <div>
         <h2>Interactive OT &amp; AI Operations Workbench</h2>
-        <p>Test the cost-controlled AI Ops Copilot, evaluate Project 01 CSIP-AUS Dynamic Operating Envelopes, optimise Project 02 NSW1 battery dispatch against spot prices, inspect Project 03 SunSpec registers and test interlock writes, and probe gateway endpoints directly.</p>
+        <p>Test the cost-controlled AI Ops Copilot, evaluate Project 01 CSIP-AUS Dynamic Operating Envelopes, optimise Project 02 NSW1 battery dispatch against spot prices, inspect Project 03 SunSpec registers and test interlock writes, test Project 04 Purdue zone/conduit packet flows against the IEC 62443 policy, and probe gateway endpoints directly.</p>
       </div>
     </div>
 
@@ -100,6 +100,7 @@
         <button type="button" role="tab" id="tab-p01" aria-selected="false" tabindex="-1" data-panel="panel-p01">P01: CSIP-AUS DOE Enforcer</button>
         <button type="button" role="tab" id="tab-p02" aria-selected="false" tabindex="-1" data-panel="panel-p02">P02: NSW1 Battery Optimizer</button>
         <button type="button" role="tab" id="tab-p03" aria-selected="false" tabindex="-1" data-panel="panel-p03">P03: SunSpec Modbus Gateway</button>
+        <button type="button" role="tab" id="tab-p04" aria-selected="false" tabindex="-1" data-panel="panel-p04">P04: Purdue Firewall Lab</button>
         <button type="button" role="tab" id="tab-api" aria-selected="false" tabindex="-1" data-panel="panel-api">Gateway Health &amp; API Tester</button>
       </div>
     </div>
@@ -550,7 +551,139 @@
       </div>
     </div>
 
-    <!-- Tab 5: Gateway Health & API Tester -->
+    <!-- Tab 5: P04 IEC 62443 Purdue Firewall Lab -->
+    <div role="tabpanel" id="panel-p04" aria-labelledby="tab-p04" hidden>
+      <div class="panel-shell">
+        <div class="panel-head">
+          <strong>P04 — IEC 62443 Purdue Model Zone &amp; Conduit Firewall Lab</strong>
+          <span id="p04ModeChip">Purdue diagram · packet tester · described flows only</span>
+        </div>
+        <div class="panel-body">
+          <div class="lab-grid">
+            <div class="form-box">
+              <div class="preset-row" role="group" aria-label="Purdue packet-tester scenarios">
+                <button class="btn sm" type="button" data-p04-preset="cloud-modbus">Cloud → PLC Modbus (denied)</button>
+                <button class="btn sm" type="button" data-p04-preset="idmz-egress">IDMZ → cloud MQTTS (allowed)</button>
+                <button class="btn sm" type="button" data-p04-preset="egress-no-tls">Egress without TLS (denied)</button>
+                <button class="btn sm" type="button" data-p04-preset="scada-poll">SCADA polls PLC (allowed + warning)</button>
+                <button class="btn sm" type="button" data-p04-preset="vendor-rdp">Ops → SCADA RDP (denied)</button>
+                <button class="btn sm" type="button" data-p04-preset="plaintext">Plaintext HTTP (denied)</button>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p04SrcZone">Source zone</label>
+                  <select id="p04SrcZone">
+                    <option value="L1_FIELD_OT">L1 — Field OT</option>
+                    <option value="L2_CONTROL_SCADA">L2 — Control / SCADA</option>
+                    <option value="L3_SITE_OPS">L3 — Site operations</option>
+                    <option value="L35_IDMZ">L3.5 — Industrial DMZ</option>
+                    <option value="L4_CLOUD_IT" selected>L4 — Cloud / enterprise IT</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="p04DstZone">Destination zone</label>
+                  <select id="p04DstZone">
+                    <option value="L1_FIELD_OT" selected>L1 — Field OT</option>
+                    <option value="L2_CONTROL_SCADA">L2 — Control / SCADA</option>
+                    <option value="L3_SITE_OPS">L3 — Site operations</option>
+                    <option value="L35_IDMZ">L3.5 — Industrial DMZ</option>
+                    <option value="L4_CLOUD_IT">L4 — Cloud / enterprise IT</option>
+                  </select>
+                </div>
+              </div>
+              <div class="two-fields">
+                <div class="field">
+                  <label for="p04Protocol">Protocol</label>
+                  <select id="p04Protocol">
+                    <option value="modbus_tcp" selected>Modbus TCP</option>
+                    <option value="dnp3">DNP3</option>
+                    <option value="iec104">IEC 60870-5-104</option>
+                    <option value="opcua">OPC UA</option>
+                    <option value="https">HTTPS</option>
+                    <option value="mqtts">MQTTS</option>
+                    <option value="http">HTTP (plaintext)</option>
+                    <option value="ssh">SSH</option>
+                    <option value="rdp">RDP</option>
+                    <option value="syslog">Syslog</option>
+                    <option value="dns">DNS</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="p04Port">Destination port (1–65535)</label>
+                  <input id="p04Port" type="number" step="1" min="1" max="65535" value="502">
+                </div>
+              </div>
+              <div class="field">
+                <label for="p04Direction">Who initiates the flow?</label>
+                <select id="p04Direction">
+                  <option value="outbound" selected>Outbound — source zone initiates</option>
+                  <option value="inbound">Inbound — initiated from outside the source zone</option>
+                </select>
+              </div>
+              <label class="check-row">
+                <input id="p04Tls" type="checkbox">
+                <span>Verified TLS peer certificate (mTLS where the conduit demands it)</span>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn primary sm" type="button" id="p04EvalBtn">Evaluate Packet</button>
+                <button class="btn sm" type="button" id="p04TopologyBtn">Refresh Topology</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+                <button class="btn sm" type="button" data-p04-scenario="cloud_to_plc">Attack sim: cloud → PLC</button>
+                <button class="btn sm" type="button" data-p04-scenario="vendor_remote_access">Attack sim: vendor remote access</button>
+              </div>
+              <p class="viz-note">Live mode calls the existing <span class="mono">/api/v1/p04</span> endpoints on the gateway. Offline, the Browser Sandbox mirrors the same five zones, eight adjacent-only conduits and ordered rule table in this tab only. Flows are described, never sent — nothing here captures packets or touches a real firewall. A gateway 422 is shown as-is, never replaced by a sandbox decision.</p>
+              <div class="p04-error" id="p04Error" role="alert" hidden></div>
+              <div class="console-card" style="margin-top:12px">
+                <div class="console-head">
+                  <span id="p04ConsolePath">GET /api/v1/p04/topology</span>
+                  <span id="p04HttpMeta">READY</span>
+                </div>
+                <pre id="p04Console">Evaluate a packet to see the ALLOW/DENY decision with its deciding rule and IEC 62443 citation, or run an attack sim to see where the lateral-movement chain first breaks.</pre>
+              </div>
+            </div>
+
+            <div>
+              <div class="kpi-row">
+                <div class="kpi">
+                  <strong id="p04VerdictOut">—</strong>
+                  <span>Verdict</span>
+                </div>
+                <div class="kpi">
+                  <strong id="p04RuleOut">—</strong>
+                  <span>Deciding rule</span>
+                </div>
+                <div class="kpi">
+                  <strong id="p04ConduitOut">—</strong>
+                  <span>Conduit crossed</span>
+                </div>
+              </div>
+              <div class="viz-box">
+                <div class="viz-head">
+                  <strong>Purdue zones &amp; conduits</strong>
+                  <span class="pill-tag info" id="p04DiagramChip">Default verdict: DENY</span>
+                </div>
+                <div id="p04Diagram" class="p04-diagram">
+                  <p class="viz-note">Loading topology — L4 cloud/IT at the top, L1 field devices at the bottom, the L3.5 industrial DMZ as the only bridge between them.</p>
+                </div>
+                <p class="viz-note" id="p04DiagramNote">Conduits exist only between adjacent levels. There is no L4 → L3, L4 → L2 or L4 → L1 conduit, so a flow that skips the IDMZ is denied by construction. Zone risk is the baseline teaching score from the topology response.</p>
+              </div>
+              <div class="viz-box" style="margin-top:12px">
+                <div class="viz-head">
+                  <strong>Attack-sim steps</strong>
+                  <span class="pill-tag" id="p04AttackChip">Not run yet</span>
+                </div>
+                <ol id="p04AttackSteps" class="p04-steps">
+                  <li class="viz-note">Run a scenario to see each step judged by the same matcher as the packet tester.</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 6: Gateway Health & API Tester -->
     <div role="tabpanel" id="panel-api" aria-labelledby="tab-api" hidden>
       <div class="panel-shell">
         <div class="panel-head">

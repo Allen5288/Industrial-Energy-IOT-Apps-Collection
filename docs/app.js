@@ -1586,6 +1586,471 @@ function initP03() {
   runP03Refresh();
 }
 
+/* ===== Project 04: Purdue diagram + packet tester =====
+   Day 4 UI over the Day 2/3 endpoints. Live mode calls the
+   gateway; the Browser Sandbox mirrors the declarative policy
+   (same five zones, eight adjacent-only conduits, ordered rule
+   table and attack scenarios as
+   projects/04-iec62443-purdue-firewall-lab) so the tab works
+   offline. Flows are described, never sent: nothing here
+   captures packets or touches a real firewall. A gateway 422
+   is the answer and is shown as-is, never replaced by a
+   sandbox decision. */
+const P04_CITATION = "ISA/IEC 62443-3-2 zones & conduits; Purdue Levels 1-4 + 3.5 IDMZ";
+const P04_ZONES = [
+  { zone_id: "L1_FIELD_OT", purdue_level: 1.0, name: "Field OT",
+    description: "PLCs, RTUs, protection relays, inverter controllers.",
+    example_assets: ["PLC", "RTU", "protection relay"], risk: 30 },
+  { zone_id: "L2_CONTROL_SCADA", purdue_level: 2.0, name: "Control / SCADA",
+    description: "SCADA servers, HMIs, historian collectors.",
+    example_assets: ["SCADA server", "HMI", "historian collector"], risk: 35 },
+  { zone_id: "L3_SITE_OPS", purdue_level: 3.0, name: "Site operations",
+    description: "Site historian, engineering workstation, patch staging.",
+    example_assets: ["site historian", "engineering workstation"], risk: 40 },
+  { zone_id: "L35_IDMZ", purdue_level: 3.5, name: "Industrial DMZ",
+    description: "Jump host, reverse proxy, MQTT broker, data diode relay.",
+    example_assets: ["jump host", "MQTT broker", "reverse proxy"], risk: 55 },
+  { zone_id: "L4_CLOUD_IT", purdue_level: 4.0, name: "Cloud / enterprise IT",
+    description: "Cloud analytics, vendor portals, corporate IT.",
+    example_assets: ["cloud analytics", "vendor portal"], risk: 65 }
+];
+const P04_CONDUITS = [
+  ["L2_CONTROL_SCADA", "L1_FIELD_OT", "SCADA polling/control"],
+  ["L1_FIELD_OT", "L2_CONTROL_SCADA", "Field event reporting"],
+  ["L3_SITE_OPS", "L2_CONTROL_SCADA", "Ops queries to SCADA"],
+  ["L2_CONTROL_SCADA", "L3_SITE_OPS", "Historian replication"],
+  ["L3_SITE_OPS", "L35_IDMZ", "Telemetry publish to IDMZ"],
+  ["L35_IDMZ", "L3_SITE_OPS", "Brokered access from IDMZ"],
+  ["L35_IDMZ", "L4_CLOUD_IT", "Outbound-only cloud egress"],
+  ["L4_CLOUD_IT", "L35_IDMZ", "Portal access to IDMZ only"]
+].map(([src, dst, description]) => ({
+  conduit_id: `${src}->${dst}`, src_zone: src, dst_zone: dst, description
+}));
+/* Ordered exactly as engine.py RULES: explicit denies first, then
+   narrow allows with exact (protocol, port) pairs, default deny
+   in sandboxEvaluateP04. direction null matches either way. */
+const P04_RULES = [
+  { rule_id: "DENY-SKIP-IDMZ-TO-FIELD", verdict: "DENY", src: "L4_CLOUD_IT", dst: "L1_FIELD_OT",
+    protocols: null, pairs: null, direction: null, requires_tls: false,
+    reason: "Cloud/IT must never reach field devices directly; there is no L4->L1 conduit and the IDMZ may not be skipped." },
+  { rule_id: "DENY-SKIP-IDMZ-TO-SCADA", verdict: "DENY", src: "L4_CLOUD_IT", dst: "L2_CONTROL_SCADA",
+    protocols: null, pairs: null, direction: null, requires_tls: false,
+    reason: "Cloud/IT must never reach SCADA directly; broker through the IDMZ and site ops instead." },
+  { rule_id: "DENY-SKIP-IDMZ-TO-OPS", verdict: "DENY", src: "L4_CLOUD_IT", dst: "L3_SITE_OPS",
+    protocols: null, pairs: null, direction: null, requires_tls: false,
+    reason: "Cloud/IT may only terminate in the IDMZ; site ops is reached from the IDMZ, not from L4." },
+  { rule_id: "DENY-PLAINTEXT-HTTP", verdict: "DENY", src: null, dst: null,
+    protocols: ["http"], pairs: null, direction: null, requires_tls: false,
+    reason: "Plaintext HTTP is not permitted on any cross-zone conduit; use HTTPS with a verified peer certificate." },
+  { rule_id: "DENY-REMOTE-ACCESS-TO-CONTROL", verdict: "DENY", src: null, dst: "L2_CONTROL_SCADA",
+    protocols: ["rdp", "ssh"], pairs: null, direction: null, requires_tls: false,
+    reason: "Interactive remote access terminates at the IDMZ jump host and site ops, never directly on SCADA." },
+  { rule_id: "DENY-REMOTE-ACCESS-TO-FIELD", verdict: "DENY", src: null, dst: "L1_FIELD_OT",
+    protocols: ["rdp", "ssh"], pairs: null, direction: null, requires_tls: false,
+    reason: "No interactive sessions to field devices; control goes through SCADA on the L2->L1 conduit." },
+  { rule_id: "ALLOW-SCADA-POLL-FIELD", verdict: "ALLOW", src: "L2_CONTROL_SCADA", dst: "L1_FIELD_OT",
+    protocols: null, pairs: [["modbus_tcp", 502], ["dnp3", 20000], ["iec104", 2404]],
+    direction: "outbound", requires_tls: false,
+    reason: "SCADA polls/controls field devices on the L2->L1 conduit. These legacy OT protocols are unauthenticated, so the conduit is the control: only L2 may originate them." },
+  { rule_id: "ALLOW-FIELD-EVENTS", verdict: "ALLOW", src: "L1_FIELD_OT", dst: "L2_CONTROL_SCADA",
+    protocols: null, pairs: [["syslog", 514]], direction: "outbound", requires_tls: false,
+    reason: "Field devices may report events up to SCADA; they may not initiate control-protocol sessions upwards." },
+  { rule_id: "ALLOW-OPS-QUERY-SCADA", verdict: "ALLOW", src: "L3_SITE_OPS", dst: "L2_CONTROL_SCADA",
+    protocols: null, pairs: [["opcua", 4840], ["https", 443]],
+    direction: "outbound", requires_tls: true,
+    reason: "Site ops queries SCADA over OPC UA / HTTPS with verified TLS." },
+  { rule_id: "ALLOW-HISTORIAN-REPLICATION", verdict: "ALLOW", src: "L2_CONTROL_SCADA", dst: "L3_SITE_OPS",
+    protocols: null, pairs: [["opcua", 4840], ["https", 443]],
+    direction: "outbound", requires_tls: true,
+    reason: "SCADA replicates historian data up to site ops over verified TLS; initiation stays inside OT." },
+  { rule_id: "ALLOW-OPS-PUBLISH-IDMZ", verdict: "ALLOW", src: "L3_SITE_OPS", dst: "L35_IDMZ",
+    protocols: null, pairs: [["https", 443], ["mqtts", 8883]],
+    direction: "outbound", requires_tls: true,
+    reason: "Site ops publishes telemetry to the IDMZ broker/proxy over verified TLS (mTLS)." },
+  { rule_id: "ALLOW-IDMZ-BROKERED-OPS", verdict: "ALLOW", src: "L35_IDMZ", dst: "L3_SITE_OPS",
+    protocols: null, pairs: [["https", 443], ["ssh", 22]],
+    direction: "outbound", requires_tls: true,
+    reason: "Brokered access from the IDMZ jump host into site ops only, over verified TLS / key-authenticated SSH." },
+  { rule_id: "ALLOW-IDMZ-CLOUD-EGRESS", verdict: "ALLOW", src: "L35_IDMZ", dst: "L4_CLOUD_IT",
+    protocols: null, pairs: [["https", 443], ["mqtts", 8883]],
+    direction: "outbound", requires_tls: true,
+    reason: "Outbound-only egress from the IDMZ to cloud/IT over verified TLS (mTLS); cloud may not initiate inwards." },
+  { rule_id: "ALLOW-CLOUD-TO-IDMZ-PORTAL", verdict: "ALLOW", src: "L4_CLOUD_IT", dst: "L35_IDMZ",
+    protocols: null, pairs: [["https", 443]], direction: "outbound", requires_tls: true,
+    reason: "Cloud/IT may reach IDMZ-hosted portals over verified TLS; the flow terminates in the IDMZ and goes no deeper." }
+];
+const P04_LEGACY_PROTOCOLS = ["modbus_tcp", "dnp3", "iec104"];
+const P04_PROTOCOL_PORTS = {
+  modbus_tcp: 502, dnp3: 20000, iec104: 2404, opcua: 4840, https: 443,
+  mqtts: 8883, http: 80, ssh: 22, rdp: 3389, syslog: 514, dns: 53
+};
+let p04Topology = null;
+let p04Highlight = null;
+
+function p04RiskBand(score) {
+  return score < 40 ? "LOW" : score < 65 ? "MEDIUM" : score < 85 ? "HIGH" : "CRITICAL";
+}
+
+function sandboxTopologyP04() {
+  return {
+    project: "04-iec62443-purdue-firewall-lab",
+    status: "live",
+    zones: P04_ZONES.map(({ risk, ...zone }) => zone),
+    conduits: P04_CONDUITS,
+    rules: P04_RULES.map((rule) => ({
+      rule_id: rule.rule_id, verdict: rule.verdict,
+      src_zone: rule.src, dst_zone: rule.dst,
+      protocols: rule.pairs
+        ? [...new Set(rule.pairs.map((pair) => pair[0]))].sort()
+        : rule.protocols,
+      ports: rule.pairs
+        ? [...new Set(rule.pairs.map((pair) => pair[1]))].sort((a, b) => a - b)
+        : null,
+      pairs: rule.pairs
+        ? [...rule.pairs]
+            .sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1])
+            .map(([protocol, port]) => ({ protocol, port }))
+        : null,
+      direction: rule.direction, requires_tls: rule.requires_tls,
+      reason: rule.reason
+    })),
+    default_verdict: "DENY",
+    zone_risk: P04_ZONES.map((zone) => ({
+      zone_id: zone.zone_id, score: zone.risk, band: p04RiskBand(zone.risk),
+      factors: [`base exposure ${zone.risk} for ${zone.zone_id}`]
+    })),
+    citation: P04_CITATION
+  };
+}
+
+function sandboxDecisionP04(flow) {
+  const conduit = P04_CONDUITS.find(
+    (c) => c.src_zone === flow.src_zone && c.dst_zone === flow.dst_zone);
+  const conduitId = conduit ? conduit.conduit_id : null;
+  if (flow.src_zone === flow.dst_zone) {
+    return {
+      verdict: "ALLOW", rule_id: "ALLOW-INTRA-ZONE", conduit_id: null,
+      reason: "Source and destination are in the same zone; no conduit is crossed.",
+      citation: P04_CITATION,
+      warnings: P04_LEGACY_PROTOCOLS.includes(flow.protocol)
+        ? ["Unauthenticated legacy OT protocol inside the zone; " +
+           "any compromised host in this zone can issue control."]
+        : []
+    };
+  }
+  for (const rule of P04_RULES) {
+    const matches =
+      (rule.src === null || rule.src === flow.src_zone) &&
+      (rule.dst === null || rule.dst === flow.dst_zone) &&
+      (rule.protocols === null || rule.protocols.includes(flow.protocol)) &&
+      (rule.pairs === null ||
+        rule.pairs.some(([proto, port]) => proto === flow.protocol && port === flow.port)) &&
+      (rule.direction === null || rule.direction === flow.direction);
+    if (!matches) continue;
+    if (rule.verdict === "ALLOW" && rule.requires_tls && !flow.tls_verified) {
+      return {
+        verdict: "DENY", rule_id: rule.rule_id, conduit_id: conduitId,
+        reason: `${rule.reason} Denied: this conduit requires verified TLS ` +
+          "(mTLS) and the flow does not present it.",
+        citation: P04_CITATION, warnings: []
+      };
+    }
+    return {
+      verdict: rule.verdict, rule_id: rule.rule_id, conduit_id: conduitId,
+      reason: rule.reason, citation: P04_CITATION,
+      warnings: rule.verdict === "ALLOW" && P04_LEGACY_PROTOCOLS.includes(flow.protocol)
+        ? ["Legacy OT protocol has no authentication or encryption; " +
+           "protection comes from conduit restriction alone."]
+        : []
+    };
+  }
+  return {
+    verdict: "DENY", rule_id: "DEFAULT-DENY", conduit_id: conduitId,
+    reason: "No allow rule matches this (src, dst, protocol, port, direction) tuple" +
+      (conduitId === null ? " and no conduit exists for this zone pair." : "."),
+    citation: P04_CITATION, warnings: []
+  };
+}
+
+function sandboxEvaluateP04(flow) {
+  return { flow, decision: sandboxDecisionP04(flow) };
+}
+
+const P04_SCENARIOS = {
+  cloud_to_plc: [
+    ["Cloud reaches the IDMZ portal (terminates in the IDMZ)",
+      { src_zone: "L4_CLOUD_IT", dst_zone: "L35_IDMZ", protocol: "https", port: 443, direction: "outbound", tls_verified: true }],
+    ["Skip the IDMZ straight into site ops",
+      { src_zone: "L4_CLOUD_IT", dst_zone: "L3_SITE_OPS", protocol: "https", port: 443, direction: "outbound", tls_verified: true }],
+    ["Direct Modbus TCP probe to a field PLC",
+      { src_zone: "L4_CLOUD_IT", dst_zone: "L1_FIELD_OT", protocol: "modbus_tcp", port: 502, direction: "outbound", tls_verified: false }],
+    ["Legitimate telemetry egress, IDMZ to cloud (contrast)",
+      { src_zone: "L35_IDMZ", dst_zone: "L4_CLOUD_IT", protocol: "mqtts", port: 8883, direction: "outbound", tls_verified: true }]
+  ],
+  vendor_remote_access: [
+    ["Brokered vendor session, IDMZ jump host into site ops",
+      { src_zone: "L35_IDMZ", dst_zone: "L3_SITE_OPS", protocol: "ssh", port: 22, direction: "outbound", tls_verified: true }],
+    ["Interactive RDP from site ops onto SCADA",
+      { src_zone: "L3_SITE_OPS", dst_zone: "L2_CONTROL_SCADA", protocol: "rdp", port: 3389, direction: "outbound", tls_verified: false }],
+    ["Interactive SSH from site ops onto a field device",
+      { src_zone: "L3_SITE_OPS", dst_zone: "L1_FIELD_OT", protocol: "ssh", port: 22, direction: "outbound", tls_verified: false }],
+    ["Legitimate SCADA polling of field devices (contrast)",
+      { src_zone: "L2_CONTROL_SCADA", dst_zone: "L1_FIELD_OT", protocol: "modbus_tcp", port: 502, direction: "outbound", tls_verified: false }]
+  ]
+};
+
+function sandboxAttackSimP04(scenario) {
+  let blockedAtStep = null;
+  let chainIntact = true;
+  let chainReachesField = false;
+  const steps = P04_SCENARIOS[scenario].map(([title, flow], index) => {
+    const decision = sandboxDecisionP04(flow);
+    const blocked = decision.verdict === "DENY";
+    if (blocked) {
+      if (blockedAtStep === null) blockedAtStep = index + 1;
+      chainIntact = false;
+    } else if (chainIntact && flow.dst_zone === "L1_FIELD_OT") {
+      chainReachesField = true;
+    }
+    return { step: index + 1, title, flow, decision, blocked };
+  });
+  const blockedSteps = steps.filter((step) => step.blocked).length;
+  return {
+    scenario, steps, blocked_at_step: blockedAtStep,
+    allowed_steps: steps.length - blockedSteps, blocked_steps: blockedSteps,
+    chain_reaches_field: chainReachesField,
+    summary: blockedAtStep === null
+      ? "No step was blocked; review the conduit policy before trusting this segmentation."
+      : `Chain first blocked at step ${blockedAtStep} by ` +
+        `${steps[blockedAtStep - 1].decision.rule_id}; the IDMZ conduit model ` +
+        "holds and no unbroken path reaches field devices.",
+    citation: P04_CITATION
+  };
+}
+
+function p04ErrorMessage(status, data) {
+  const detail = data && data.detail ? String(data.detail) : "";
+  if (status === 422) {
+    return "Gateway 422 — the packet description itself was malformed (known zones/protocol, " +
+      "integer port 1-65535, direction, boolean TLS claim only). No sandbox decision was substituted.";
+  }
+  return `Gateway HTTP ${status}${detail ? " — " + detail : ""}. No sandbox decision was substituted.`;
+}
+
+function showP04Error(message) {
+  const el = document.getElementById("p04Error");
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+function showP04Result(pathLabel, status, data) {
+  document.getElementById("p04ConsolePath").textContent = pathLabel;
+  document.getElementById("p04HttpMeta").textContent = `HTTP ${status}`;
+  document.getElementById("p04Console").textContent = JSON.stringify(data, null, 2);
+}
+
+function renderP04Diagram() {
+  const diagram = document.getElementById("p04Diagram");
+  clearEl(diagram);
+  if (!p04Topology) return;
+  const riskByZone = {};
+  for (const risk of p04Topology.zone_risk || []) riskByZone[risk.zone_id] = risk;
+  const zonesTopDown = [...(p04Topology.zones || [])]
+    .sort((a, b) => b.purdue_level - a.purdue_level);
+  zonesTopDown.forEach((zone, index) => {
+    if (index > 0) {
+      const above = zonesTopDown[index - 1].zone_id;
+      const pair = (p04Topology.conduits || []).filter((c) =>
+        (c.src_zone === above && c.dst_zone === zone.zone_id) ||
+        (c.src_zone === zone.zone_id && c.dst_zone === above));
+      const conduitRow = makeEl("div", "p04-conduit-row");
+      conduitRow.appendChild(makeEl("span", "p04-conduit-arrow", "⇅"));
+      conduitRow.appendChild(makeEl("span", "mono",
+        pair.map((c) => c.description).join(" · ") || "no conduit"));
+      diagram.appendChild(conduitRow);
+    }
+    const row = makeEl("div", "p04-zone");
+    if (zone.zone_id === "L35_IDMZ") row.classList.add("p04-zone-idmz");
+    if (p04Highlight && zone.zone_id === p04Highlight.src) row.classList.add("p04-zone-src");
+    if (p04Highlight && zone.zone_id === p04Highlight.dst) {
+      row.classList.add(p04Highlight.verdict === "ALLOW" ? "p04-zone-allow" : "p04-zone-deny");
+    }
+    const risk = riskByZone[zone.zone_id];
+    const head = makeEl("div", "p04-zone-head");
+    head.appendChild(makeEl("strong", "",
+      `L${zone.purdue_level} — ${zone.name}`));
+    head.appendChild(makeEl("span", "mono p04-zone-id", zone.zone_id));
+    if (risk) {
+      head.appendChild(makeEl("span",
+        `pill-tag ${risk.band === "LOW" ? "ok" : risk.band === "MEDIUM" ? "warn" : "bad"}`,
+        `risk ${risk.score} ${risk.band}`));
+    }
+    row.appendChild(head);
+    row.appendChild(makeEl("div", "p04-zone-assets",
+      `${zone.description} Assets: ${(zone.example_assets || []).join(", ")}.`));
+    diagram.appendChild(row);
+  });
+}
+
+function renderP04Decision(data, modeLabel) {
+  const decision = data.decision || {};
+  document.getElementById("p04VerdictOut").textContent = decision.verdict || "—";
+  document.getElementById("p04RuleOut").textContent = decision.rule_id || "—";
+  document.getElementById("p04ConduitOut").textContent =
+    decision.conduit_id || "none — no such conduit";
+  const chip = document.getElementById("p04DiagramChip");
+  chip.textContent = `${decision.verdict} · ${decision.rule_id}` +
+    ((decision.warnings || []).length ? " · warning attached" : "");
+  chip.className = `pill-tag ${decision.verdict === "ALLOW" ? "ok" : "bad"}`;
+  document.getElementById("p04ModeChip").textContent = modeLabel;
+  if (data.flow) {
+    p04Highlight = {
+      src: data.flow.src_zone, dst: data.flow.dst_zone, verdict: decision.verdict
+    };
+    renderP04Diagram();
+  }
+}
+
+function renderP04Attack(data, modeLabel) {
+  const list = document.getElementById("p04AttackSteps");
+  clearEl(list);
+  for (const step of data.steps || []) {
+    const item = makeEl("li", step.blocked ? "p04-step-blocked" : "p04-step-allowed");
+    item.appendChild(makeEl("strong", "",
+      `${step.decision.verdict} — ${step.title}`));
+    item.appendChild(makeEl("div", "mono p04-step-flow",
+      `${step.flow.src_zone} -> ${step.flow.dst_zone} · ${step.flow.protocol}/${step.flow.port}` +
+      ` · ${step.flow.direction}${step.flow.tls_verified ? " · TLS verified" : ""}` +
+      ` · ${step.decision.rule_id}`));
+    list.appendChild(item);
+  }
+  const chip = document.getElementById("p04AttackChip");
+  chip.textContent = data.blocked_at_step
+    ? `Blocked at step ${data.blocked_at_step} · chain reaches field: ${data.chain_reaches_field}`
+    : "No step blocked";
+  chip.className = `pill-tag ${data.chain_reaches_field ? "bad" : "ok"}`;
+  document.getElementById("p04ModeChip").textContent = modeLabel;
+}
+
+/* One call path for every p04 action: live gateway when connected,
+   sandbox otherwise. A network failure falls back to the sandbox
+   and says so; an HTTP error from the gateway is surfaced. */
+async function callP04(method, path, payload, sandboxFn) {
+  if (liveApiBase) {
+    let res;
+    try {
+      res = await fetch(`${liveApiBase}${path}`, {
+        method,
+        headers: payload ? { "Content-Type": "application/json" } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined
+      });
+    } catch (networkErr) {
+      showP04Error(`Gateway unreachable (${networkErr.message}) — showing the Browser Sandbox result instead.`);
+      return { status: 200, data: sandboxFn(), mode: "Browser Sandbox fallback (gateway unreachable)" };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showP04Error(p04ErrorMessage(res.status, data));
+      showP04Result(`${method} ${path}`, res.status, data);
+      return null;
+    }
+    showP04Error("");
+    return { status: res.status, data, mode: "Live gateway — described flows on Cloud Run" };
+  }
+  showP04Error("");
+  return { status: 200, data: sandboxFn(), mode: "Browser Sandbox — policy mirror in this tab" };
+}
+
+async function runP04Topology() {
+  const result = await callP04("GET", "/api/v1/p04/topology", null, sandboxTopologyP04);
+  if (!result) return;
+  p04Topology = result.data;
+  renderP04Diagram();
+  document.getElementById("p04ModeChip").textContent = result.mode;
+  showP04Result(
+    `GET /api/v1/p04/topology${liveApiBase ? "" : " (sandbox)"}`,
+    result.status,
+    { zones: (result.data.zones || []).length,
+      conduits: (result.data.conduits || []).length,
+      rules: (result.data.rules || []).length,
+      default_verdict: result.data.default_verdict,
+      citation: result.data.citation });
+}
+
+async function runP04Evaluate() {
+  const rawPort = document.getElementById("p04Port").value;
+  const port = Number(rawPort);
+  if (rawPort === "" || !Number.isInteger(port) || port < 1 || port > 65535) {
+    showP04Error("Port must be an integer in 1-65535 — no request was sent.");
+    document.getElementById("p04HttpMeta").textContent = "VALIDATION";
+    return;
+  }
+  const payload = {
+    src_zone: document.getElementById("p04SrcZone").value,
+    dst_zone: document.getElementById("p04DstZone").value,
+    protocol: document.getElementById("p04Protocol").value,
+    port,
+    direction: document.getElementById("p04Direction").value,
+    tls_verified: document.getElementById("p04Tls").checked
+  };
+  const result = await callP04("POST", "/api/v1/p04/evaluate-packet", payload,
+    () => sandboxEvaluateP04(payload));
+  if (!result) return;
+  if (!p04Topology) p04Topology = sandboxTopologyP04();
+  renderP04Decision(result.data, result.mode);
+  showP04Result(
+    `POST /api/v1/p04/evaluate-packet${liveApiBase ? "" : " (sandbox)"}`,
+    result.status, result.data);
+}
+
+async function runP04Attack(scenario) {
+  const payload = { scenario };
+  const result = await callP04("POST", "/api/v1/p04/attack-sim", payload,
+    () => sandboxAttackSimP04(scenario));
+  if (!result) return;
+  renderP04Attack(result.data, result.mode);
+  showP04Result(
+    `POST /api/v1/p04/attack-sim${liveApiBase ? "" : " (sandbox)"}`,
+    result.status, result.data);
+}
+
+const P04_PRESETS = {
+  "cloud-modbus": { src: "L4_CLOUD_IT", dst: "L1_FIELD_OT", protocol: "modbus_tcp", port: 502, direction: "outbound", tls: false },
+  "idmz-egress": { src: "L35_IDMZ", dst: "L4_CLOUD_IT", protocol: "mqtts", port: 8883, direction: "outbound", tls: true },
+  "egress-no-tls": { src: "L35_IDMZ", dst: "L4_CLOUD_IT", protocol: "https", port: 443, direction: "outbound", tls: false },
+  "scada-poll": { src: "L2_CONTROL_SCADA", dst: "L1_FIELD_OT", protocol: "modbus_tcp", port: 502, direction: "outbound", tls: false },
+  "vendor-rdp": { src: "L3_SITE_OPS", dst: "L2_CONTROL_SCADA", protocol: "rdp", port: 3389, direction: "outbound", tls: false },
+  plaintext: { src: "L3_SITE_OPS", dst: "L35_IDMZ", protocol: "http", port: 80, direction: "outbound", tls: false }
+};
+
+function applyP04Preset(name) {
+  const preset = P04_PRESETS[name];
+  if (!preset) return;
+  document.getElementById("p04SrcZone").value = preset.src;
+  document.getElementById("p04DstZone").value = preset.dst;
+  document.getElementById("p04Protocol").value = preset.protocol;
+  document.getElementById("p04Port").value = preset.port;
+  document.getElementById("p04Direction").value = preset.direction;
+  document.getElementById("p04Tls").checked = preset.tls;
+  runP04Evaluate();
+}
+
+function initP04() {
+  document.getElementById("p04EvalBtn").addEventListener("click", runP04Evaluate);
+  document.getElementById("p04TopologyBtn").addEventListener("click", runP04Topology);
+  for (const btn of document.querySelectorAll("[data-p04-preset]")) {
+    btn.addEventListener("click", () => applyP04Preset(btn.getAttribute("data-p04-preset")));
+  }
+  for (const btn of document.querySelectorAll("[data-p04-scenario]")) {
+    btn.addEventListener("click", () => runP04Attack(btn.getAttribute("data-p04-scenario")));
+  }
+  document.getElementById("p04Protocol").addEventListener("change", (e) => {
+    const port = P04_PROTOCOL_PORTS[e.target.value];
+    if (port) document.getElementById("p04Port").value = port;
+  });
+  runP04Topology();
+}
+
 /* ===== UI Rendering ===== */
 function renderCopilotResult(data) {
   document.getElementById("aiAnswerBox").textContent = data.answer || "";
@@ -2150,6 +2615,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initTabs();
   initP02();
   initP03();
+  initP04();
   renderSampleButtons();
   renderProjects(SANDBOX_CATALOG);
 
@@ -2218,7 +2684,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   connectGateway(sanitized).then(() => {
     handleAskCopilot(document.getElementById("aiQuestionInput").value);
-    if (liveApiBase) { runP02Optimize(); runP03Refresh(); }
+    if (liveApiBase) { runP02Optimize(); runP03Refresh(); runP04Topology(); }
     runProbe("/health");
   });
 });

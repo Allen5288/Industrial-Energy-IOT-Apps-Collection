@@ -967,6 +967,24 @@ details.prompt-details pre {
 .p03-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
 .p03-table .p03-row-rw td { background: var(--accent-soft); }
 
+/* P04 Day 4: Purdue diagram + packet tester */
+.p04-error { margin-top: 12px; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--danger); background: var(--danger-soft); color: var(--ink); font-size: 13px; line-height: 1.5; }
+.p04-diagram { display: flex; flex-direction: column; }
+.p04-zone { border: 1px solid var(--line-strong); border-radius: 10px; padding: 9px 12px; background: var(--surface); }
+.p04-zone-idmz { border-style: dashed; background: var(--amber-soft); }
+.p04-zone-src { border-color: var(--info); box-shadow: inset 0 0 0 1px var(--info); }
+.p04-zone-allow { border-color: var(--accent); background: var(--accent-soft); }
+.p04-zone-deny { border-color: var(--danger); background: var(--danger-soft); }
+.p04-zone-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
+.p04-zone-id { color: var(--muted); font-size: 11.5px; }
+.p04-zone-assets { color: var(--ink-2); font-size: 12.5px; line-height: 1.45; margin-top: 2px; }
+.p04-conduit-row { display: flex; align-items: center; gap: 8px; padding: 3px 12px; color: var(--muted); font-size: 11.5px; }
+.p04-conduit-arrow { color: var(--accent); font-weight: 700; }
+.p04-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.p04-step-flow { color: var(--muted); font-size: 11.5px; margin-top: 1px; }
+.p04-step-blocked strong { color: var(--danger); }
+.p04-step-allowed strong { color: var(--accent); }
+
 
 /* Catalog Cards */
 .filter-bar {
