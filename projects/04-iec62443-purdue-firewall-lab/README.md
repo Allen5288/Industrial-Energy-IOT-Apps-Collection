@@ -1,6 +1,9 @@
 # Project 04 — IEC 62443 Purdue Model Zone & Conduit Firewall Lab
 
-**Status:** In progress (Day 4 of 5 — interactive Purdue diagram packet tester)
+**Status:** Complete (Day 5 of 5, closed 2027-01-01 — zone/conduit
+policy engine, FastAPI endpoints under `/api/v1/p04`, exhaustive
+bypass tests, interactive Purdue diagram packet tester in `docs/`,
+and this architecture / IEC 62443 mapping / runbook close-out)
 **Standards:** ISA/IEC 62443-3-2 (zones & conduits), Purdue Enterprise
 Reference Architecture (Levels 1–4 plus the 3.5 industrial DMZ)
 **API prefix:** `/api/v1/p04` (live on the shared gateway)
@@ -13,9 +16,10 @@ conduits between adjacent levels, an ordered firewall rule table
 with default-deny, a deterministic zone risk score, and
 dual-homed host detection. Day 2 mounts that engine on the shared
 gateway, so the project is now Live in the root README and
-catalog. Day 3 attacks that boundary adversarially (below), and Day 4
+catalog. Day 3 attacks that boundary adversarially (below), Day 4
 puts the policy on the showcase page as an interactive Purdue
-diagram packet tester.
+diagram packet tester, and Day 5 closes the case with the
+architecture, mapping and runbook notes below.
 
 ## The model
 
@@ -157,7 +161,7 @@ claim, wrong-case zone/protocol/direction values, nulls, and
 smuggled extra fields such as `authenticated_as` are all
 rejected instead of being normalised into an ALLOW.
 
-## Showcase packet tester (Day 4)
+## Showcase packet tester (Day 4 of 5)
 
 The `docs/` workbench gains a **P04: Purdue Firewall Lab** tab.
 The right-hand diagram draws the five zones top-down (L4 cloud/IT
@@ -197,10 +201,148 @@ hosts attached to two zones: adjacent-zone bridges as an unpoliced
 path, and non-adjacent spans (e.g. one host in both `L4` and `L2`)
 as an outright IDMZ bypass.
 
+## Day 5 — architecture, IEC 62443 mapping, runbook & case close (2027-01-01)
+
+### How it fits together
+
+```text
+docs/ P04 tab (live-first, Browser Sandbox fallback)
+        |  GET topology / POST evaluate-packet / attack-sim
+gateway/ (shared FastAPI, catalog p04 live, GET /health)
+        |
+projects/04-iec62443-purdue-firewall-lab/router.py
+        |-- engine.py  zones, conduits, ordered rules, risk score
+        `-- models.py  strict described-flow / response contracts
+```
+
+The router is stateless and the policy is declarative: every
+decision is a pure function of the described flow, so a cold
+start, a second instance or the offline sandbox mirror all give
+the same answer for the same flow, and only the live gateway answer
+is authoritative; a gateway 422 is shown as-is in the showcase
+and never replaced by a sandbox decision.
+
+### Endpoints (complete surface)
+
+- `GET /api/v1/p04/status` — zones, conduit/rule counts,
+  scenario names, endpoint list.
+- `GET /api/v1/p04/topology` — five zones, eight adjacent-only
+  conduits, the ordered rule table, `default_verdict: DENY`,
+  baseline zone risk scores.
+- `POST /api/v1/p04/evaluate-packet` — judge one described flow;
+  `ALLOW` and `DENY` are both HTTP 200 with the deciding rule,
+  conduit (or none), reason, citation and warnings; a malformed
+  body is 422 and is never coerced.
+- `POST /api/v1/p04/attack-sim` — run `cloud_to_plc` (default)
+  or `vendor_remote_access`; reports `blocked_at_step`,
+  allowed/blocked steps and `chain_reaches_field`.
+- Gateway health probing is `GET /health`.
+
+### Benchmark notes (measured shape, no invented timings)
+
+No latency figures are claimed for this project: the matcher is
+deterministic in-process table lookup over described flows, and
+the honest measurable facts are the sizes and bounds the tests
+pin. The policy is 5 zones and 8 directed adjacent-only
+conduits, decided by an ordered rule table ending in
+`DEFAULT-DENY`. The Day 3 exhaustive matrix judges 15,400
+described flows (5x5 zone pairs x 11 protocols x 14 ports x
+both directions x both TLS claims) against an explicit 15-tuple
+cross-zone allow-list, so the only cross-zone flows that can
+ever allow are those 15 tuples. Each attack scenario is four
+described flows. Anyone needing throughput numbers should
+measure on their own hardware against a real firewall ruleset; a
+described-flow matcher timing would not transfer.
+
+### Demo walkthrough (local)
+
+```bash
+pip install -e ".[dev]"
+uvicorn gateway.main:app --port 8080
+curl localhost:8080/health
+curl localhost:8080/api/v1/p04/topology
+# Cloud straight to a PLC: DENY, DENY-SKIP-IDMZ-TO-FIELD, no conduit.
+curl -X POST localhost:8080/api/v1/p04/evaluate-packet \
+  -H 'content-type: application/json' \
+  -d '{"src_zone":"L4_CLOUD_IT","dst_zone":"L1_FIELD_OT",
+       "protocol":"modbus_tcp","port":502}'
+# The legitimate path out: IDMZ MQTTS egress, outbound, TLS verified.
+curl -X POST localhost:8080/api/v1/p04/evaluate-packet \
+  -H 'content-type: application/json' \
+  -d '{"src_zone":"L35_IDMZ","dst_zone":"L4_CLOUD_IT",
+       "protocol":"mqtts","port":8883,"direction":"outbound",
+       "tls_verified":true}'
+curl -X POST localhost:8080/api/v1/p04/attack-sim \
+  -H 'content-type: application/json' -d '{"scenario":"cloud_to_plc"}'
+```
+
+Or open the Pages showcase P04 tab and use the presets:
+cloud-to-PLC Modbus denied, IDMZ MQTTS egress allowed, the same
+egress without verified TLS denied fail-closed, SCADA polling
+allowed with its legacy-protocol warning, vendor RDP onto SCADA
+denied, plaintext HTTP denied, then both attack scenarios.
+
+### Runbook notes
+
+- **A flow was denied:** read the deciding rule ID and citation
+  in the decision. `DENY-SKIP-IDMZ-*` means there is no conduit
+  at all — route via the IDMZ; `DEFAULT-DENY` usually means the
+  right protocol on the wrong port, the wrong direction, or a
+  reversed flow.
+- **An expected allow denied citing its own allow rule:** the
+  rule demands verified TLS and the flow did not claim it. That
+  is fail-closed by design; fix the TLS claim at the source,
+  never by adding a weaker rule below it.
+- **422 instead of a decision:** the packet description was
+  malformed (unknown/wrong-case zone or protocol, port outside
+  1–65535 or not a strict integer, non-boolean TLS claim, extra
+  fields). Nothing was judged; correct the description.
+- **A host shows up in two zones:** treat a non-adjacent span as
+  an IDMZ bypass until proven otherwise; an adjacent bridge is
+  still an unpoliced path around the conduit rules.
+- **Health check:** probe `GET /health` on the gateway, then
+  `GET /api/v1/p04/status` for the project surface. State is
+  stateless, so a restart changes no decision.
+
+### Compliance / modelling map
+
+| Claim | Where it is modelled | Limit |
+| :--- | :--- | :--- |
+| ISA/IEC 62443-3-2 zones & conduits | 5 zones, 8 adjacent-only conduits, ordered rules in `engine.py` | Teaching model of one site shape; not a 62443 risk assessment, and not certified |
+| IDMZ as the only IT/OT bridge | No `L4 -> L3/L2/L1` conduit exists; skip-IDMZ flows deny with no conduit | Described flows only; a real network must enforce this in firewalls and routing |
+| Least-privilege conduits, default deny | Narrow (protocol, port, direction) allows, `DEFAULT-DENY` last, 15-tuple allow-list pinned by 15,400-flow matrix | Rule set is illustrative, not a site firewall policy |
+| Verified identity on egress | `tls_verified` demanded on IDMZ egress, fail closed without it | Caller claim only; certificate verification is Project 08 territory |
+| Legacy OT protocol exposure named | Modbus/DNP3/IEC 104 allowed `L2 -> L1` only, always with an unauthenticated-protocol warning | No authentication or encryption is added to those protocols |
+| Zone risk discussion | Deterministic 0–100 heuristic with capped, named factors | Not an IEC 62443 security-level (SL) determination |
+| $0/month guardrails | `LLM_PROVIDER=sample`, `AI_ALLOW_LIVE_CALLS=false` | No model or network call in this project at all |
+
+### Latency & cost notes
+
+Scale-to-zero gateway, static Pages showcase, stateless router:
+the project adds no always-on resource and no external call, so
+it stays inside the collection's $0/month target with
+`LLM_PROVIDER=sample` and `AI_ALLOW_LIVE_CALLS=false` untouched
+and no cost-cap changes. Cold-start latency is the shared
+gateway's, not this project's; the sandbox tab covers the demo
+while the gateway wakes.
+
+### Close-out
+
+Project 04 is complete: Days 1–5 shipped (policy engine,
+endpoints, bypass tests, Purdue packet tester, this close-out),
+the catalog lists p04 live, and `PROGRESS.md` moves the Active
+Next Step to **Project 05 — Day 1**. Follow-on work, if ever
+picked up, would be identity-bound flows (Project 08 mTLS),
+intra-zone micro-segmentation, a real firewall ruleset export,
+and packet capture against a lab network — none of it claimed
+by this case.
+
 ## Run it
 
 ```bash
-python -m pytest tests/test_p04_purdue_policy.py tests/test_p04_router.py tests/test_p04_bypass.py -q
+python -m pytest tests/test_p04_purdue_policy.py tests/test_p04_router.py tests/test_p04_bypass.py tests/test_p04_showcase_ui.py tests/test_p04_docs_close.py -q
+ruff check .
+python -m gateway.ai.eval_suite --strict
 ```
 
 The project folder is numbered, so the tests load `models.py` /
@@ -219,9 +361,10 @@ gateway is `GET /health` only. Cost guardrails are unchanged:
 - [x] **Day 3** — Lateral-movement & bypass-detection tests
   (`tests/test_p04_bypass.py`, strict packet typing in `models.py`)
 - [x] **Day 4** — Interactive Purdue diagram packet tester in `docs/`
-- [ ] **Day 5** — Docs & IEC 62443 mapping, case close
+- [x] **Day 5** — Docs & IEC 62443 mapping, case close
+  (this section; Project 04 complete)
 
-## Honest limits (Day 4)
+## Honest limits (final)
 
 - This evaluates *described* flows. There is no packet capture, no
   real firewall, and no wire inspection at any stage of the lab.
@@ -242,3 +385,8 @@ gateway is `GET /health` only. Cost guardrails are unchanged:
   test; the exhaustive matrix proves the *policy table* admits
   only the 15 allow-listed tuples, not that a real network
   implements this table.
+- **The sandbox is a mirror, not the engine.** The Browser Sandbox
+  copy of the zones, conduits and rules in `docs/app.js` is
+  hand-maintained against `engine.py`; guard tests pin the rule
+  IDs, (protocol, port) pairs and endpoints, but the live gateway
+  remains the source of truth and the UI says which one answered.
