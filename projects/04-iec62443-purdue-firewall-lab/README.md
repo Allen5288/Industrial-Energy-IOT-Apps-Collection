@@ -161,7 +161,7 @@ claim, wrong-case zone/protocol/direction values, nulls, and
 smuggled extra fields such as `authenticated_as` are all
 rejected instead of being normalised into an ALLOW.
 
-## Showcase packet tester (Day 4)
+## Showcase packet tester (Day 4 of 5)
 
 The `docs/` workbench gains a **P04: Purdue Firewall Lab** tab.
 The right-hand diagram draws the five zones top-down (L4 cloud/IT
@@ -218,7 +218,7 @@ projects/04-iec62443-purdue-firewall-lab/router.py
 The router is stateless and the policy is declarative: every
 decision is a pure function of the described flow, so a cold
 start, a second instance or the offline sandbox mirror all give
-the same answer for the same flow. Only the live gateway answer
+the same answer for the same flow, and only the live gateway answer
 is authoritative; a gateway 422 is shown as-is in the showcase
 and never replaced by a sandbox decision.
 
